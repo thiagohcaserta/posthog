@@ -94,7 +94,7 @@ class RemoteConfigArrayJSAPIView(BaseRemoteConfigAPIView):
         token = self.check_token(token)
 
         try:
-            script_content = RemoteConfig.get_array_js_via_token(token, request=request)
+            script_content, requested_version = RemoteConfig.get_array_js_via_token(token, request=request)
         except RemoteConfig.DoesNotExist:
             raise Http404()
 
@@ -105,7 +105,6 @@ class RemoteConfigArrayJSAPIView(BaseRemoteConfigAPIView):
             response["ETag"] = etag
             return add_vary_headers(response)
 
-        requested_version = RemoteConfig.get_requested_snippet_version(token)
         response = HttpResponse(script_content, content_type="application/javascript")
         add_cache_headers(response, token, etag, snippet_version=requested_version)
         return add_vary_headers(response)

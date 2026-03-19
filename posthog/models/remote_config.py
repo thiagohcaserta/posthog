@@ -1,3 +1,4 @@
+import copy
 import json
 from typing import Any, Optional
 
@@ -404,9 +405,10 @@ class RemoteConfig(UUIDTModel):
         return config
 
     @classmethod
-    @tracer.start_as_current_span("RemoteConfig.get_config_js_via_token")
-    def get_config_js_via_token(cls, token: str, request: Optional[HttpRequest] = None) -> str:
-        config = cls._get_config_via_cache(token)
+    def _build_config_js(cls, config: dict, token: str, request: Optional[HttpRequest] = None) -> str:
+        """Build the config JS wrapper from an already-loaded config dict."""
+        # Deep copy: sanitize_config_for_public_cdn mutates nested dicts (e.g. sessionRecording.domains)
+        config = copy.deepcopy(config)
         config = cls._enrich_with_version_info(config)
         # Get the site apps JS so we can render it in the JS
         site_apps_js = config.pop("siteAppsJS", None)
@@ -415,36 +417,31 @@ class RemoteConfig(UUIDTModel):
         config.pop("_requestedSdkVersion", None)
         config = sanitize_config_for_public_cdn(config, request=request)
 
-        js_content = f"""(function() {{
+        return f"""(function() {{
   window._POSTHOG_REMOTE_CONFIG = window._POSTHOG_REMOTE_CONFIG || {{}};
   window._POSTHOG_REMOTE_CONFIG['{token}'] = {{
-    config: {json.dumps(config)},
+    config: {json.dumps(config, sort_keys=True)},
     siteApps: [{",".join(site_apps_js)}]
   }}
 }})();
         """.strip()
 
-        return js_content
+    @classmethod
+    @tracer.start_as_current_span("RemoteConfig.get_config_js_via_token")
+    def get_config_js_via_token(cls, token: str, request: Optional[HttpRequest] = None) -> str:
+        config = cls._get_config_via_cache(token)
+        return cls._build_config_js(config, token, request=request)
 
     @classmethod
     @tracer.start_as_current_span("RemoteConfig.get_array_js_via_token")
-    def get_array_js_via_token(cls, token: str, request: Optional[HttpRequest] = None) -> str:
+    def get_array_js_via_token(cls, token: str, request: Optional[HttpRequest] = None) -> tuple[str, str]:
         # NOTE: Unlike the other methods we dont store this in the cache as it is cheap to build at runtime
         config = cls._get_config_via_cache(token)
+        requested = config.get("_requestedSdkVersion") or DEFAULT_SNIPPET_VERSION
         array_js = get_js_content(config.get("_requestedSdkVersion"))
-        js_content = cls.get_config_js_via_token(token, request=request)
+        config_js = cls._build_config_js(config, token, request=request)
 
-        return f"""{array_js}\n\n{js_content}"""
-
-    @classmethod
-    def get_requested_snippet_version(cls, token: str) -> str:
-        """Get the requested snippet version from cached config. Defaults to major pin."""
-
-        try:
-            config = cls._get_config_via_cache(token)
-            return config.get("_requestedSdkVersion") or DEFAULT_SNIPPET_VERSION
-        except cls.DoesNotExist:
-            return DEFAULT_SNIPPET_VERSION
+        return f"""{array_js}\n\n{config_js}""", requested
 
     def sync(self, force: bool = False):
         """
