@@ -1,5 +1,4 @@
 import re
-import hashlib
 
 from django.http import Http404, HttpResponse, JsonResponse
 
@@ -19,10 +18,6 @@ def add_vary_headers(response):
     """
     response["Vary"] = "Origin, Referer"
     return response
-
-
-def compute_etag(content: str) -> str:
-    return f'"{hashlib.sha256(content.encode()).hexdigest()[:16]}"'
 
 
 def add_cache_headers(response, token: str, etag: str, snippet_version: str = DEFAULT_SNIPPET_VERSION):
@@ -94,17 +89,16 @@ class RemoteConfigArrayJSAPIView(BaseRemoteConfigAPIView):
         token = self.check_token(token)
 
         try:
-            script_content, requested_version = RemoteConfig.get_array_js_via_token(token, request=request)
+            meta = RemoteConfig.compute_array_js_metadata(token)
         except RemoteConfig.DoesNotExist:
             raise Http404()
 
-        # Check ETag for 304 revalidation
-        etag = compute_etag(script_content)
-        if request.META.get("HTTP_IF_NONE_MATCH") == etag:
+        if request.META.get("HTTP_IF_NONE_MATCH") == meta.etag:
             response = HttpResponse(status=304)
-            response["ETag"] = etag
+            response["ETag"] = meta.etag
             return add_vary_headers(response)
 
-        response = HttpResponse(script_content, content_type="application/javascript")
-        add_cache_headers(response, token, etag, snippet_version=requested_version)
+        content = RemoteConfig.build_array_js_content(token, meta.config, request=request)
+        response = HttpResponse(content, content_type="application/javascript")
+        add_cache_headers(response, token, meta.etag, snippet_version=meta.requested_version)
         return add_vary_headers(response)

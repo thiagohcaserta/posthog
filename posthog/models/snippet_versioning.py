@@ -2,6 +2,7 @@ import os
 import re
 import json
 import time
+import hashlib
 from collections import OrderedDict
 from dataclasses import dataclass
 from typing import NotRequired, Optional, TypedDict
@@ -19,6 +20,7 @@ logger = structlog.get_logger(__name__)
 
 # Disk fallback: the array.js shipped with the current deploy
 _disk_js_content: Optional[str] = None
+_disk_js_hash: Optional[str] = None
 
 # In-process LRU cache for versioned JS content fetched from Redis/S3.
 # Version content is immutable so entries never need invalidation, but
@@ -132,6 +134,14 @@ def _get_disk_js_content() -> str:
         with open(os.path.join(settings.BASE_DIR, "frontend/dist/array.js")) as f:
             _disk_js_content = f.read()
     return _disk_js_content
+
+
+def get_disk_js_hash() -> str:
+    """SHA-256 prefix of the disk array.js. Cached in-process alongside the content."""
+    global _disk_js_hash
+    if _disk_js_hash is None:
+        _disk_js_hash = hashlib.sha256(_get_disk_js_content().encode()).hexdigest()[:16]
+    return _disk_js_hash
 
 
 def _lru_put(version: str, content: str) -> None:

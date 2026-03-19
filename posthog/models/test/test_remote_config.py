@@ -581,21 +581,23 @@ class TestRemoteConfigCaching(_RemoteConfigBase):
     @patch("posthog.models.remote_config.get_js_content", return_value="[MOCKED_ARRAY_JS_CONTENT]")
     def test_gets_array_js_via_redis_cache(self, mock_get_array_js_content):
         with self.assertNumQueries(CONFIG_REFRESH_QUERY_COUNT):
-            data, _version = RemoteConfig.get_array_js_via_token(self.team.api_token)
-            self._assert_matches_config_array_js(data)
+            meta = RemoteConfig.compute_array_js_metadata(self.team.api_token)
+            content = RemoteConfig.build_array_js_content(self.team.api_token, meta.config)
+            self._assert_matches_config_array_js(content)
 
         with self.assertNumQueries(0):
-            data, _version = RemoteConfig.get_array_js_via_token(self.team.api_token)
-            self._assert_matches_config_array_js(data)
+            meta = RemoteConfig.compute_array_js_metadata(self.team.api_token)
+            content = RemoteConfig.build_array_js_content(self.team.api_token, meta.config)
+            self._assert_matches_config_array_js(content)
 
     def test_caches_missing_response(self):
         with self.assertNumQueries(1):  # Just RemoteConfig lookup (no on-demand Team creation)
             with pytest.raises(RemoteConfig.DoesNotExist):
-                RemoteConfig.get_array_js_via_token("missing-token")
+                RemoteConfig.compute_array_js_metadata("missing-token")
 
         with self.assertNumQueries(0):
             with pytest.raises(RemoteConfig.DoesNotExist):
-                RemoteConfig.get_array_js_via_token("missing-token")
+                RemoteConfig.compute_array_js_metadata("missing-token")
 
     def test_sanitizes_config_for_public_cdn(self):
         config = self.remote_config.get_config_via_token(self.team.api_token)

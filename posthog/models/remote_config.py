@@ -1,6 +1,7 @@
 import copy
 import json
-from typing import Any, Optional
+import hashlib
+from typing import Any, NamedTuple, Optional
 
 from django.conf import settings
 from django.db import models, transaction
@@ -19,7 +20,7 @@ from posthog.exceptions_capture import capture_exception
 from posthog.models.feature_flag.feature_flag import FeatureFlag
 from posthog.models.hog_functions.hog_function import HogFunction
 from posthog.models.plugin import PluginConfig
-from posthog.models.snippet_versioning import DEFAULT_SNIPPET_VERSION, get_js_content, resolve_version
+from posthog.models.snippet_versioning import DEFAULT_SNIPPET_VERSION, get_disk_js_hash, get_js_content, resolve_version
 from posthog.models.team.team import Team
 from posthog.models.utils import UUIDTModel, execute_with_timeout
 from posthog.storage.hypercache import HyperCache, HyperCacheStoreMissing
@@ -76,6 +77,12 @@ def sanitize_config_for_public_cdn(config: dict, request: Optional[HttpRequest] 
     # Remove site apps JS
     config.pop("siteAppsJS", None)
     return config
+
+
+class ArrayJSMetadata(NamedTuple):
+    etag: str  # ETag derived from resolved version + config hash
+    requested_version: str  # The snippet version pin (e.g. "1", "1.358") for Cache-Tag
+    config: dict  # Pre-loaded config — pass to build_array_js_content to avoid a second cache read
 
 
 class RemoteConfig(UUIDTModel):
@@ -433,15 +440,35 @@ class RemoteConfig(UUIDTModel):
         return cls._build_config_js(config, token, request=request)
 
     @classmethod
-    @tracer.start_as_current_span("RemoteConfig.get_array_js_via_token")
-    def get_array_js_via_token(cls, token: str, request: Optional[HttpRequest] = None) -> tuple[str, str]:
-        # NOTE: Unlike the other methods we dont store this in the cache as it is cheap to build at runtime
+    @tracer.start_as_current_span("RemoteConfig.compute_array_js_metadata")
+    def compute_array_js_metadata(cls, token: str) -> ArrayJSMetadata:
+        """Compute an ETag for the array.js response without building it.
+
+        Returns metadata including the pre-loaded config. Pass this to
+        build_array_js_content to build the response without a second cache read.
+        """
         config = cls._get_config_via_cache(token)
         requested = config.get("_requestedSdkVersion") or DEFAULT_SNIPPET_VERSION
+
+        # ETag derived from inputs (resolved version + config hash) rather than
+        # hashing the full ~200KB response body.
+        resolved = resolve_version(requested) or get_disk_js_hash()
+        config_hash = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()[:16]
+        etag = f'"{resolved}:{config_hash}"'
+
+        return ArrayJSMetadata(etag=etag, requested_version=requested, config=config)
+
+    @classmethod
+    @tracer.start_as_current_span("RemoteConfig.build_array_js_content")
+    def build_array_js_content(cls, token: str, config: dict, request: Optional[HttpRequest] = None) -> str:
+        """Build the full array.js + config JS response body.
+
+        Takes a pre-loaded config dict (from compute_array_js_metadata) to avoid
+        a redundant cache read.
+        """
         array_js = get_js_content(config.get("_requestedSdkVersion"))
         config_js = cls._build_config_js(config, token, request=request)
-
-        return f"""{array_js}\n\n{config_js}""", requested
+        return f"""{array_js}\n\n{config_js}"""
 
     def sync(self, force: bool = False):
         """
