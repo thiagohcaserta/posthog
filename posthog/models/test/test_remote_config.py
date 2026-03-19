@@ -20,7 +20,7 @@ from posthog.models.remote_config import RemoteConfig
 
 from products.surveys.backend.models import Survey
 
-CONFIG_REFRESH_QUERY_COUNT = 6
+CONFIG_REFRESH_QUERY_COUNT = 5
 
 
 @pytest.mark.usefixtures("unittest_snapshot")
@@ -275,6 +275,7 @@ class TestRemoteConfigSdkVersion(_RemoteConfigBase):
 
         manifest = {"versions": ["1.360.0", "1.360.1"], "pointers": {"1": "1.360.1", "1.360": "1.360.1"}}
         cache.set(REDIS_POINTER_MAP_KEY, json.dumps(manifest), timeout=None)
+        self.sync_remote_config()
 
         config = RemoteConfig.get_config_via_token(self.team.api_token)
         assert "sdkVersion" in config
@@ -291,6 +292,7 @@ class TestRemoteConfigSdkVersion(_RemoteConfigBase):
 
         manifest = {"versions": ["1.360.1"], "pointers": {"1": "1.360.1", "1.360": "1.360.1"}}
         cache.set(REDIS_POINTER_MAP_KEY, json.dumps(manifest), timeout=None)
+        self.sync_remote_config()
 
         config = RemoteConfig.get_config_via_token(self.team.api_token)
         assert config["sdkVersion"]["scriptBaseUrl"] == "https://cdn.example.com/js/1.360.1"
@@ -305,6 +307,7 @@ class TestRemoteConfigSdkVersion(_RemoteConfigBase):
 
         manifest = {"versions": ["1.360.1"], "pointers": {"1": "1.360.1", "1.360": "1.360.1"}}
         cache.set(REDIS_POINTER_MAP_KEY, json.dumps(manifest), timeout=None)
+        self.sync_remote_config()
 
         config = RemoteConfig.get_config_via_token(self.team.api_token)
         assert "sdkVersion" in config
@@ -582,12 +585,12 @@ class TestRemoteConfigCaching(_RemoteConfigBase):
     def test_gets_array_js_via_redis_cache(self, mock_get_array_js_content):
         with self.assertNumQueries(CONFIG_REFRESH_QUERY_COUNT):
             meta = RemoteConfig.compute_array_js_metadata(self.team.api_token)
-            content = RemoteConfig.build_array_js_content(self.team.api_token, meta.config)
+            content = RemoteConfig.build_array_js_content(self.team.api_token, meta.config, meta.resolved_version)
             self._assert_matches_config_array_js(content)
 
         with self.assertNumQueries(0):
             meta = RemoteConfig.compute_array_js_metadata(self.team.api_token)
-            content = RemoteConfig.build_array_js_content(self.team.api_token, meta.config)
+            content = RemoteConfig.build_array_js_content(self.team.api_token, meta.config, meta.resolved_version)
             self._assert_matches_config_array_js(content)
 
     def test_caches_missing_response(self):

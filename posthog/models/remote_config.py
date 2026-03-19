@@ -21,6 +21,8 @@ from posthog.models.feature_flag.feature_flag import FeatureFlag
 from posthog.models.hog_functions.hog_function import HogFunction
 from posthog.models.plugin import PluginConfig
 from posthog.models.snippet_versioning import DEFAULT_SNIPPET_VERSION, get_disk_js_hash, get_js_content, resolve_version
+from posthog.models.team.extensions import get_or_create_team_extension
+from posthog.models.team.snippet_config import TeamSnippetConfig
 from posthog.models.team.team import Team
 from posthog.models.utils import UUIDTModel, execute_with_timeout
 from posthog.storage.hypercache import HyperCache, HyperCacheStoreMissing
@@ -76,12 +78,14 @@ def sanitize_config_for_public_cdn(config: dict, request: Optional[HttpRequest] 
 
     # Remove site apps JS
     config.pop("siteAppsJS", None)
+
     return config
 
 
 class ArrayJSMetadata(NamedTuple):
     etag: str  # ETag derived from resolved version + config hash
     requested_version: str  # The snippet version pin (e.g. "1", "1.358") for Cache-Tag
+    resolved_version: Optional[str]  # Exact version the request resolved to (e.g. "1.360.1")
     config: dict  # Pre-loaded config — pass to build_array_js_content to avoid a second cache read
 
 
@@ -310,12 +314,10 @@ class RemoteConfig(UUIDTModel):
         # Array of JS objects to be included when building the final JS
         config["siteAppsJS"] = self._build_site_apps_js()
 
-        # MARK: Snippet versioning (internal, stripped before serving to client)
-        from posthog.models.team.extensions import get_or_create_team_extension
-        from posthog.models.team.snippet_config import TeamSnippetConfig
-
-        snippet_config = get_or_create_team_extension(team, TeamSnippetConfig)
-        config["_requestedSdkVersion"] = snippet_config.snippet_version_pin
+        # MARK: Snippet versioning — store requested version, resolved at request time
+        if settings.POSTHOG_JS_S3_BUCKET:
+            snippet_config = get_or_create_team_extension(team, TeamSnippetConfig)
+            config["sdkVersion"] = {"requested": snippet_config.snippet_version_pin or DEFAULT_SNIPPET_VERSION}
 
         return config
 
@@ -387,27 +389,28 @@ class RemoteConfig(UUIDTModel):
         return data
 
     @staticmethod
-    def _enrich_with_version_info(config: dict) -> dict:
+    def _resolve_version_info(config: dict) -> dict:
         """Resolve version info at request time so it reflects the live manifest."""
-        requested = config.get("_requestedSdkVersion") or DEFAULT_SNIPPET_VERSION
+        sdk_version = config.get("sdkVersion")
+        if not sdk_version:
+            return config
+
+        requested = sdk_version["requested"]
         resolved = resolve_version(requested)
-        if resolved:
-            version_info: dict[str, str] = {
-                "requested": requested,
-                "resolved": resolved,
-            }
-            if settings.POSTHOG_JS_SCRIPTS_BASE_URL:
-                version_info["scriptBaseUrl"] = f"{settings.POSTHOG_JS_SCRIPTS_BASE_URL.rstrip('/')}/{resolved}"
-            config["sdkVersion"] = version_info
+        if not resolved:
+            return config
+
+        sdk_version["resolved"] = resolved
+        if settings.POSTHOG_JS_SCRIPTS_BASE_URL:
+            sdk_version["scriptBaseUrl"] = f"{settings.POSTHOG_JS_SCRIPTS_BASE_URL.rstrip('/')}/{resolved}"
         return config
 
     @classmethod
     @tracer.start_as_current_span("RemoteConfig.get_config_via_token")
     def get_config_via_token(cls, token: str, request: Optional[HttpRequest] = None) -> dict:
         config = cls._get_config_via_cache(token)
-        config = cls._enrich_with_version_info(config)
+        config = cls._resolve_version_info(config)
         config = sanitize_config_for_public_cdn(config, request=request)
-        config.pop("_requestedSdkVersion", None)
 
         return config
 
@@ -416,12 +419,11 @@ class RemoteConfig(UUIDTModel):
         """Build the config JS wrapper from an already-loaded config dict."""
         # Deep copy: sanitize_config_for_public_cdn mutates nested dicts (e.g. sessionRecording.domains)
         config = copy.deepcopy(config)
-        config = cls._enrich_with_version_info(config)
+        config = cls._resolve_version_info(config)
         # Get the site apps JS so we can render it in the JS
         site_apps_js = config.pop("siteAppsJS", None)
         # We don't want to include the minimal site apps content as we have the JS now
         config.pop("siteApps", None)
-        config.pop("_requestedSdkVersion", None)
         config = sanitize_config_for_public_cdn(config, request=request)
 
         return f"""(function() {{
@@ -448,7 +450,8 @@ class RemoteConfig(UUIDTModel):
         build_array_js_content to build the response without a second cache read.
         """
         config = cls._get_config_via_cache(token)
-        requested = config.get("_requestedSdkVersion") or DEFAULT_SNIPPET_VERSION
+        sdk_version = config.get("sdkVersion", {})
+        requested = sdk_version.get("requested", DEFAULT_SNIPPET_VERSION)
 
         # ETag derived from inputs (resolved version + config hash) rather than
         # hashing the full ~200KB response body.
@@ -456,17 +459,24 @@ class RemoteConfig(UUIDTModel):
         config_hash = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()[:16]
         etag = f'"{resolved}:{config_hash}"'
 
-        return ArrayJSMetadata(etag=etag, requested_version=requested, config=config)
+        return ArrayJSMetadata(etag=etag, requested_version=requested, resolved_version=resolved, config=config)
 
     @classmethod
     @tracer.start_as_current_span("RemoteConfig.build_array_js_content")
-    def build_array_js_content(cls, token: str, config: dict, request: Optional[HttpRequest] = None) -> str:
+    def build_array_js_content(
+        cls,
+        token: str,
+        config: dict,
+        resolved_version: Optional[str] = None,
+        request: Optional[HttpRequest] = None,
+    ) -> str:
         """Build the full array.js + config JS response body.
 
         Takes a pre-loaded config dict (from compute_array_js_metadata) to avoid
-        a redundant cache read.
+        a redundant cache read. resolved_version is the exact version string
+        (e.g. "1.360.1") from ArrayJSMetadata.
         """
-        array_js = get_js_content(config.get("_requestedSdkVersion"))
+        array_js = get_js_content(resolved_version)
         config_js = cls._build_config_js(config, token, request=request)
         return f"""{array_js}\n\n{config_js}"""
 

@@ -98,7 +98,7 @@ class RemoteConfigArrayJSAPIView(BaseRemoteConfigAPIView):
             response["ETag"] = meta.etag
             return add_vary_headers(response)
 
-        content = RemoteConfig.build_array_js_content(token, meta.config, request=request)
+        content = RemoteConfig.build_array_js_content(token, meta.config, meta.resolved_version, request=request)
         response = HttpResponse(content, content_type="application/javascript")
         add_cache_headers(response, token, meta.etag, snippet_version=meta.requested_version)
         return add_vary_headers(response)

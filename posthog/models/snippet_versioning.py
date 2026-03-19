@@ -154,21 +154,16 @@ def _get_redis_key(version: str) -> str:
     return f"{REDIS_JS_KEY_PREFIX}:{version}"
 
 
-def get_js_content(requested_version: Optional[str] = None) -> str:
+def get_js_content(version: Optional[str]) -> str:
     """
-    Get posthog-js array.js content, resolving the version first.
+    Fetch JS content for a resolved exact version.
 
-    Accepts a raw version pin (major, minor, or exact) and resolves it
-    to a concrete version. Falls back to disk if versioning is not
-    configured or the version can't be resolved.
-
-    Fallback chain for resolved versions:
-    1. Redis (version-keyed, immutable)
-    2. S3 bucket ({version}/array.js)
-    3. Disk (frontend/dist/array.js from current deploy)
+    Fallback chain:
+    1. In-process LRU cache (immutable content, bounded size)
+    2. Redis (version-keyed)
+    3. S3 bucket ({version}/array.js)
+    4. Disk (frontend/dist/array.js from current deploy)
     """
-    version = resolve_version(requested_version)
-
     if version is None:
         return _get_disk_js_content()
 
