@@ -296,7 +296,7 @@ export function ReplayTriggers(): JSX.Element {
     const { featureFlags } = useValues(featureFlagLogic)
     const statuses = useHeaderStatuses(currentTeam)
 
-    const isV2TriggersEnabled = featureFlags[FEATURE_FLAGS.REPLAY_TRIGGERS_V2]
+    const isV2TriggersEnabled = featureFlags[FEATURE_FLAGS.REPLAY_TRIGGERS_V2] || true
 
     const tabs: LemonTab<'web' | 'mobile'>[] = [
         {
@@ -307,7 +307,7 @@ export function ReplayTriggers(): JSX.Element {
                     {isV2TriggersEnabled && (
                         <>
                             <LemonBanner type="warning">
-                                <strong>SDK version compatibility</strong>
+                                <strong>JavaScript SDK version compatibility</strong>
                                 <ul className="list-disc ml-4 mt-2 space-y-1">
                                     <li>
                                         Older SDK versions (&lt; version X) will use the legacy recording conditions
@@ -318,28 +318,18 @@ export function ReplayTriggers(): JSX.Element {
                                         otherwise will fallback to the legacy recording conditions
                                     </li>
                                     <li>
-                                        Both configurations are sent to ensure backward compatibility with all SDK
-                                        versions
+                                        Both configurations are sent to ensure backward compatibility with all
+                                        JavaScript SDK versions
                                     </li>
                                 </ul>
                             </LemonBanner>
 
-                            <div>
-                                <h3 className="text-base font-semibold mb-1">Trigger groups</h3>
-                                <p className="text-xs text-muted mb-2">
-                                    Used by SDK versions &gt;= version X. Configure custom recording triggers with
-                                    individual sampling rates per group.
-                                </p>
-                            </div>
-
-                            <div className="border rounded p-4 bg-bg-light">
-                                <TriggerGroupsEditor />
-                            </div>
+                            <TriggerGroupsEditor />
 
                             <h3 className="text-base font-semibold">Legacy recording conditions</h3>
                             <LemonBanner type="warning">
-                                Used by SDK versions &lt; version X and as fallback for newer versions if Trigger Groups
-                                are not configured.
+                                Used by JavaScript SDK versions &lt; version X and as fallback for newer versions if
+                                trigger groups are not configured. Also used by all non-JavaScript SDKs.
                             </LemonBanner>
                         </>
                     )}
