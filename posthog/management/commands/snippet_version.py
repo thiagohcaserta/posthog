@@ -5,7 +5,6 @@ from django.conf import settings
 from django.core.cache import cache
 from django.core.management.base import BaseCommand, CommandError
 
-from posthog.models.remote_config import RemoteConfig
 from posthog.models.snippet_versioning import (
     REDIS_POINTER_MAP_KEY,
     S3_VERSIONS_KEY,
@@ -14,6 +13,7 @@ from posthog.models.snippet_versioning import (
     array_js_path,
     changed_pointers,
     compute_version_manifest,
+    purge_changed_pointers,
     sync_manifest_from_s3,
     validate_version_artifacts,
 )
@@ -88,13 +88,12 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS(f"Redis updated with manifest: {manifest}"))
 
     def _purge_changed(self, before: dict[str, str], after: dict[str, str]) -> None:
-        changed = changed_pointers(before, after)
+        changed = purge_changed_pointers(before, after)
         if not changed:
             self.stdout.write("No pointers changed, nothing to purge")
             return
         for pointer in sorted(changed):
-            self.stdout.write(f"Purging CDN cache for posthog-js-{pointer}...")
-            RemoteConfig.purge_cdn_by_tag(f"posthog-js-{pointer}")
+            self.stdout.write(f"Purged CDN cache for posthog-js-{pointer}")
         self.stdout.write(self.style.SUCCESS(f"CDN purge triggered for {len(changed)} pointer(s)"))
 
     def _print_diff(self, before: dict[str, str], after: dict[str, str]) -> None:

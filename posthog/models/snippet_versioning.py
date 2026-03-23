@@ -255,18 +255,22 @@ def changed_pointers(before: dict[str, str], after: dict[str, str]) -> set[str]:
     return {key for key in all_keys if before.get(key) != after.get(key)}
 
 
-def _purge_changed_pointers(before: dict[str, str], after: dict[str, str]) -> None:
-    """Purge CDN cache for any pointers that changed between two manifests."""
+def purge_changed_pointers(before: dict[str, str], after: dict[str, str]) -> set[str]:
+    """Purge CDN cache for any pointers that changed between two manifests.
+
+    Returns the set of changed pointer keys.
+    """
     from posthog.models.remote_config import RemoteConfig
 
     changed = changed_pointers(before, after)
     for pointer in changed:
-        # NOTE: each of these calls is another HTTP request to the CDN. in practice,
-        # .      the number of changed pointers should be very small, but this is
-        #       technically unbounded
+        # NOTE: each of these calls is another HTTP request to the CDN. In practice
+        # the number of changed pointers should be very small, but this is
+        # technically unbounded.
         RemoteConfig.purge_cdn_by_tag(f"posthog-js-{pointer}")
     if changed:
         logger.info("Purged CDN for changed pointers", pointers=sorted(changed))
+    return changed
 
 
 def sync_manifest_from_s3() -> VersionManifest:
@@ -300,6 +304,9 @@ def sync_manifest_from_s3() -> VersionManifest:
         raise ManifestSyncError("versions.json is empty")
 
     manifest = compute_version_manifest(entries)
+
+    if not manifest["pointers"]:
+        raise ManifestSyncError("No resolvable versions after computing manifest (all yanked?)")
 
     # Validate that major pin targets have artifacts, falling back to the
     # next-highest version if the top one is missing (e.g. broken publish)
@@ -343,7 +350,7 @@ def sync_manifest_from_s3() -> VersionManifest:
     # resolve to the new version.
     _cached_manifest = CachedManifest.from_json(manifest_json)
 
-    _purge_changed_pointers(old_pointers, manifest["pointers"])
+    purge_changed_pointers(old_pointers, manifest["pointers"])
     return manifest
 
 

@@ -389,14 +389,18 @@ class RemoteConfig(UUIDTModel):
         return data
 
     @staticmethod
-    def _resolve_version_info(config: dict) -> dict:
-        """Resolve version info at request time so it reflects the live manifest."""
+    def _resolve_version_info(config: dict, resolved_version: Optional[str] = None) -> dict:
+        """Resolve version info at request time so it reflects the live manifest.
+
+        If resolved_version is provided, it is used directly instead of calling
+        resolve_version() again (avoids redundant manifest lookups when the
+        caller has already resolved the version).
+        """
         sdk_version = config.get("sdkVersion")
         if not sdk_version:
             return config
 
-        requested = sdk_version["requested"]
-        resolved = resolve_version(requested)
+        resolved = resolved_version or resolve_version(sdk_version["requested"])
         if not resolved:
             return config
 
@@ -415,11 +419,17 @@ class RemoteConfig(UUIDTModel):
         return config
 
     @classmethod
-    def _build_config_js(cls, config: dict, token: str, request: Optional[HttpRequest] = None) -> str:
+    def _build_config_js(
+        cls,
+        config: dict,
+        token: str,
+        request: Optional[HttpRequest] = None,
+        resolved_version: Optional[str] = None,
+    ) -> str:
         """Build the config JS wrapper from an already-loaded config dict."""
         # Deep copy: sanitize_config_for_public_cdn mutates nested dicts (e.g. sessionRecording.domains)
         config = copy.deepcopy(config)
-        config = cls._resolve_version_info(config)
+        config = cls._resolve_version_info(config, resolved_version=resolved_version)
         # Get the site apps JS so we can render it in the JS
         site_apps_js = config.pop("siteAppsJS", None)
         # We don't want to include the minimal site apps content as we have the JS now
@@ -477,7 +487,7 @@ class RemoteConfig(UUIDTModel):
         (e.g. "1.360.1") from ArrayJSMetadata.
         """
         array_js = get_js_content(resolved_version)
-        config_js = cls._build_config_js(config, token, request=request)
+        config_js = cls._build_config_js(config, token, request=request, resolved_version=resolved_version)
         return f"""{array_js}\n\n{config_js}"""
 
     def sync(self, force: bool = False):

@@ -65,6 +65,7 @@ class SnippetViewSet(TeamAndOrgViewSetMixin, GenericViewSet):
             pin = None
 
         # Validate the pin resolves to something real
+        resolved = None
         if pin is not None:
             resolved = resolve_version(pin)
             if resolved is None:
@@ -77,7 +78,10 @@ class SnippetViewSet(TeamAndOrgViewSetMixin, GenericViewSet):
         snippet_config.snippet_version_pin = pin
         snippet_config.save()
 
-        resolved = resolve_version(snippet_config.snippet_version_pin)
+        # When pin is None (latest), resolve now to show the current version
+        if resolved is None:
+            resolved = resolve_version(snippet_config.snippet_version_pin)
+
         return Response(
             {
                 "snippet_version_pin": snippet_config.snippet_version_pin,

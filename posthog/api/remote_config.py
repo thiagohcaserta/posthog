@@ -21,7 +21,7 @@ def add_vary_headers(response):
 
 
 def add_cache_headers(response, token: str, etag: str, snippet_version: str = DEFAULT_SNIPPET_VERSION):
-    """Add caching headers for CDN-served array.js responses.
+    """Add caching and Vary headers for CDN-served array.js responses.
 
     ETag: content hash for conditional requests. Clients send If-None-Match
     on subsequent requests and get a 304 if the content hasn't changed,
@@ -39,11 +39,14 @@ def add_cache_headers(response, token: str, etag: str, snippet_version: str = DE
       only affected versions are purged.
     - token:{token}: purge all responses for a specific project (e.g.
       when a team changes their snippet version).
+
+    Vary: Origin, Referer — included here so callers don't need to
+    remember to also call add_vary_headers separately.
     """
     response["ETag"] = etag
     response["Cache-Control"] = "public, max-age=3600, stale-while-revalidate=86400"
     response["Cache-Tag"] = f"posthog-js-{snippet_version}, token:{token}"
-    return response
+    return add_vary_headers(response)
 
 
 class BaseRemoteConfigAPIView(APIView):
@@ -95,10 +98,8 @@ class RemoteConfigArrayJSAPIView(BaseRemoteConfigAPIView):
 
         if request.META.get("HTTP_IF_NONE_MATCH") == meta.etag:
             response = HttpResponse(status=304)
-            response["ETag"] = meta.etag
-            return add_vary_headers(response)
+            return add_cache_headers(response, token, meta.etag, snippet_version=meta.requested_version)
 
         content = RemoteConfig.build_array_js_content(token, meta.config, meta.resolved_version, request=request)
         response = HttpResponse(content, content_type="application/javascript")
-        add_cache_headers(response, token, meta.etag, snippet_version=meta.requested_version)
-        return add_vary_headers(response)
+        return add_cache_headers(response, token, meta.etag, snippet_version=meta.requested_version)
