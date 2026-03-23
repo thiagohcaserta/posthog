@@ -82,6 +82,7 @@ mod tests {
             cache_ttl_seconds: None,
             settings: None,
             query_tags: None,
+            query_id: None,
         };
         assert!(validate_readonly(&req).is_ok());
     }
@@ -100,6 +101,7 @@ mod tests {
             cache_ttl_seconds: None,
             settings: None,
             query_tags: None,
+            query_id: None,
         };
         assert!(validate_readonly(&req).is_err());
     }
@@ -118,6 +120,7 @@ mod tests {
             cache_ttl_seconds: None,
             settings: None,
             query_tags: None,
+            query_id: None,
         };
         assert!(validate_readonly(&req).is_ok());
     }
@@ -136,6 +139,7 @@ mod tests {
             cache_ttl_seconds: None,
             settings: None,
             query_tags: None,
+            query_id: None,
         };
         assert!(validate_readonly(&req).is_err());
     }

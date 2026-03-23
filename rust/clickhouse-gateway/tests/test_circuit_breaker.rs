@@ -31,6 +31,7 @@ fn make_gateway_config() -> Config {
         logs_max_execution_time: 60,
         endpoints_max_concurrent: 30,
         endpoints_max_execution_time: 120,
+        redis_url: None,
         metrics_port: 9090,
         log_level: "info".to_string(),
         explain_enabled: true,

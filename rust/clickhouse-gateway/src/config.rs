@@ -45,6 +45,10 @@ pub struct Config {
     #[envconfig(from = "GATEWAY_ENDPOINTS_MAX_EXECUTION_TIME", default = "120")]
     pub endpoints_max_execution_time: u32,
 
+    // Redis URL for query result caching (optional — cache is disabled when unset)
+    #[envconfig(from = "GATEWAY_REDIS_URL")]
+    pub redis_url: Option<String>,
+
     // EXPLAIN-based cost estimation (opt-in, ONLINE workload only)
     #[envconfig(from = "GATEWAY_EXPLAIN_ENABLED", default = "true")]
     pub explain_enabled: bool,

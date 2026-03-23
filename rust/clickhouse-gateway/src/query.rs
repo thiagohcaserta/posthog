@@ -4,7 +4,9 @@ use axum::extract::State;
 use axum::Json;
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
+use uuid::Uuid;
 
+use crate::cache::{self, CachedResult};
 use crate::error::GatewayError;
 use crate::routing::Workload;
 use crate::state::AppState;
@@ -25,6 +27,7 @@ pub struct QueryRequest {
     pub cache_ttl_seconds: Option<u64>,
     pub settings: Option<serde_json::Value>,
     pub query_tags: Option<serde_json::Value>,
+    pub query_id: Option<String>,
 }
 
 #[derive(Serialize, Debug)]
@@ -38,17 +41,22 @@ pub struct QueryResponse {
 /// POST /query — the primary gateway endpoint.
 ///
 /// 1. Validates the request (readonly check, settings ceiling)
-/// 2. Routes to the correct ClickHouse cluster based on workload
-/// 3. Enforces max_execution_time from config (not caller-overridable)
-/// 4. Constructs log_comment JSON from query_tags
-/// 5. Forwards the query to ClickHouse via HTTP
-/// 6. Records metrics
-/// 7. Returns the response
+/// 2. Checks the circuit breaker for the target workload
+/// 3. Acquires a per-team concurrency permit
+/// 4. Checks the Redis cache (if cache_ttl_seconds is set and query is read-only)
+/// 5. Routes to the correct ClickHouse cluster based on workload
+/// 6. Enforces max_execution_time from config (not caller-overridable)
+/// 7. Constructs log_comment JSON with gateway tracing fields
+/// 8. Forwards the query to ClickHouse via HTTP
+/// 9. Records circuit breaker success/failure
+/// 10. Stores the result in cache if applicable
+/// 11. Records metrics and returns the response
 pub async fn handle_query(
     State(state): State<AppState>,
     Json(req): Json<QueryRequest>,
 ) -> Result<Json<QueryResponse>, GatewayError> {
     let start = Instant::now();
+    let gateway_request_id = Uuid::new_v4().to_string();
 
     // Parse and validate workload
     let workload =
@@ -57,8 +65,35 @@ pub async fn handle_query(
     // Validate read-only constraint
     validation::validate_readonly(&req)?;
 
+    // Check circuit breaker before doing any work
+    let breaker = state.circuit_breakers.get(workload.as_str());
+    breaker.check()?;
+
+    // Acquire per-team concurrency permit (RAII — released on drop)
+    let _permit = state.team_limits.try_acquire(req.team_id, &req.ch_user)?;
+
     // Get workload limits from config
-    let (_max_concurrent, max_execution_time) = state.config.limits_for_workload(&workload);
+    let (max_concurrent, max_execution_time) = state.config.limits_for_workload(&workload);
+
+    // Check cache for read queries with a cache TTL
+    let is_write = cache::is_write_query(&req.sql);
+    let cache_key = if !is_write && req.cache_ttl_seconds.is_some() {
+        let key = cache::compute_cache_key(req.team_id, &req.sql, &req.params);
+        if let Some(cached) = state.cache.get(req.team_id, &key).await {
+            metrics::counter!("gateway_cache_hits_total").increment(1);
+            let elapsed_ms = start.elapsed().as_millis() as u64;
+            return Ok(Json(QueryResponse {
+                data: cached.data,
+                rows: cached.rows,
+                bytes_read: cached.bytes_read,
+                elapsed_ms,
+            }));
+        }
+        metrics::counter!("gateway_cache_misses_total").increment(1);
+        Some(key)
+    } else {
+        None
+    };
 
     // Enforce settings ceiling
     let mut settings = req
@@ -73,8 +108,9 @@ pub async fn handle_query(
             .or_insert_with(|| serde_json::Value::Number(max_execution_time.into()));
     }
 
-    // Build log_comment for ClickHouse query attribution
-    let log_comment = validation::build_log_comment(req.team_id, &req.ch_user, &req.query_tags);
+    // Build log_comment with gateway tracing fields (request ID + version)
+    let log_comment =
+        crate::tagging::build_log_comment(&req.query_tags, &gateway_request_id);
 
     // Route to the correct cluster host
     let host = state.router.route(&workload);
@@ -92,6 +128,12 @@ pub async fn handle_query(
         host = %host,
         slot_weight = cost.slot_weight,
         method = ?cost.method,
+        gateway_request_id = %gateway_request_id,
+        // TODO: wire max_concurrent into a per-workload semaphore to enforce
+        // global concurrency limits (not just per-team). Currently only per-team
+        // limits are enforced via TeamLimits. A tokio::sync::Semaphore per
+        // workload in AppState would gate total in-flight queries.
+        _max_concurrent = max_concurrent,
         "routing query"
     );
 
@@ -107,8 +149,34 @@ pub async fn handle_query(
         &settings,
         &log_comment,
         max_execution_time,
+        &req.query_id,
     )
-    .await?;
+    .await;
+
+    // Record circuit breaker outcome
+    match &response {
+        Ok(_) => breaker.record_success(),
+        Err(GatewayError::ClickHouseError(_) | GatewayError::Timeout(_)) => {
+            breaker.record_failure();
+        }
+        Err(_) => {
+            // Client errors (validation, etc.) don't count as backend failures
+        }
+    }
+
+    let response = response?;
+
+    // Store in cache if applicable
+    if let Some(ref key) = cache_key {
+        if let Some(ttl) = req.cache_ttl_seconds {
+            let cached = CachedResult {
+                data: response.data.clone(),
+                rows: response.rows,
+                bytes_read: response.bytes_read,
+            };
+            state.cache.set(req.team_id, key, &cached, ttl).await;
+        }
+    }
 
     let elapsed_ms = start.elapsed().as_millis() as u64;
 
@@ -142,6 +210,7 @@ async fn execute_clickhouse_query(
     settings: &serde_json::Value,
     log_comment: &str,
     max_execution_time: u32,
+    query_id: &Option<String>,
 ) -> Result<ClickHouseResponse, GatewayError> {
     let url = format!("{host}/");
 
@@ -157,6 +226,11 @@ async fn execute_clickhouse_query(
             "0".to_string(),
         ),
     ];
+
+    // Forward caller-supplied query_id for distributed tracing and query cancellation
+    if let Some(qid) = query_id {
+        query_params.push(("query_id".to_string(), qid.clone()));
+    }
 
     // Merge caller settings into query params
     if let Some(obj) = settings.as_object() {
@@ -185,18 +259,9 @@ async fn execute_clickhouse_query(
         }
     }
 
-    // Don't append FORMAT JSON to write queries (DDL, INSERT, etc.)
-    let is_write = {
-        let trimmed = sql.trim_start().to_uppercase();
-        trimmed.starts_with("INSERT")
-            || trimmed.starts_with("CREATE")
-            || trimmed.starts_with("DROP")
-            || trimmed.starts_with("ALTER")
-            || trimmed.starts_with("TRUNCATE")
-            || trimmed.starts_with("OPTIMIZE")
-            || trimmed.starts_with("SYSTEM")
-            || trimmed.starts_with("RENAME")
-    };
+    // Use the shared write-query detector (covers INSERT, ALTER, DROP, CREATE,
+    // TRUNCATE, OPTIMIZE, SYSTEM, RENAME, ATTACH, DETACH, KILL)
+    let is_write = cache::is_write_query(sql);
 
     let body = if is_write {
         sql.to_string()

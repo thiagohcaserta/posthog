@@ -103,6 +103,7 @@ mod tests {
             endpoints_max_execution_time: 120,
             metrics_port: 9090,
             log_level: "info".to_string(),
+            redis_url: None,
             explain_enabled: true,
         }
     }

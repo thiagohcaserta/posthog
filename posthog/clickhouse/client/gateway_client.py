@@ -13,6 +13,11 @@ class GatewayClient:
 
     Drop-in replacement for ProxyClient — implements the same execute() interface
     but serializes the query as structured JSON and POSTs it to the gateway service.
+
+    NOTE: Uses synchronous ``requests.Session``. Do not call from async Django
+    views or async Celery workers — it will block the event loop. If we need
+    async support later, swap to ``httpx.AsyncClient`` and add an ``aexecute()``
+    method.
     """
 
     def __init__(self, gateway_url: str, service_token: str):
@@ -118,12 +123,21 @@ def get_gateway_client() -> GatewayClient:
 
     The client holds a requests.Session which manages its own connection pool,
     so we reuse a single instance for the lifetime of the process.
+
+    Raises ValueError if CLICKHOUSE_GATEWAY_SERVICE_TOKEN is empty — running
+    the gateway without auth would silently accept any caller.
     """
     global _gateway_client
     if _gateway_client is None:
+        token = settings.CLICKHOUSE_GATEWAY_SERVICE_TOKEN
+        if not token:
+            raise ValueError(
+                "CLICKHOUSE_GATEWAY_SERVICE_TOKEN must be set when "
+                "CLICKHOUSE_GATEWAY_ENABLED is true"
+            )
         _gateway_client = GatewayClient(
             gateway_url=settings.CLICKHOUSE_GATEWAY_URL,
-            service_token=settings.CLICKHOUSE_GATEWAY_SERVICE_TOKEN,
+            service_token=token,
         )
     return _gateway_client
 

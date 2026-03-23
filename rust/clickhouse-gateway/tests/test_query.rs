@@ -1,8 +1,6 @@
 use clickhouse_gateway::query::QueryRequest;
 use clickhouse_gateway::routing::{Workload, WorkloadRouter};
 use clickhouse_gateway::validation;
-use std::sync::atomic::AtomicUsize;
-
 fn sample_request() -> QueryRequest {
     QueryRequest {
         sql: "SELECT count() FROM events WHERE team_id = {team_id:UInt64}".to_string(),
@@ -16,6 +14,7 @@ fn sample_request() -> QueryRequest {
         cache_ttl_seconds: None,
         settings: Some(serde_json::json!({"max_execution_time": 10})),
         query_tags: Some(serde_json::json!({"query_id": "test-123", "source": "insights"})),
+        query_id: None,
     }
 }
 
@@ -35,6 +34,7 @@ fn make_test_router() -> WorkloadRouter {
         logs_max_execution_time: 60,
         endpoints_max_concurrent: 30,
         endpoints_max_execution_time: 120,
+        redis_url: None,
         explain_enabled: true,
         metrics_port: 9090,
         log_level: "info".to_string(),
