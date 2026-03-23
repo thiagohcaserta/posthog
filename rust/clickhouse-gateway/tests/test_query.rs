@@ -224,8 +224,14 @@ fn test_log_comment_construction_empty_tags() {
 
 #[test]
 fn test_workload_parsing() {
-    assert_eq!(Workload::from_str_value("ONLINE").unwrap(), Workload::Online);
-    assert_eq!(Workload::from_str_value("offline").unwrap(), Workload::Offline);
+    assert_eq!(
+        Workload::from_str_value("ONLINE").unwrap(),
+        Workload::Online
+    );
+    assert_eq!(
+        Workload::from_str_value("offline").unwrap(),
+        Workload::Offline
+    );
     assert_eq!(Workload::from_str_value("Logs").unwrap(), Workload::Logs);
     assert_eq!(
         Workload::from_str_value("ENDPOINTS").unwrap(),

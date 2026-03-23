@@ -90,7 +90,10 @@ impl CircuitBreaker {
 
     /// Returns the current circuit state.
     pub fn state(&self) -> CircuitState {
-        *self.state.read().expect("circuit breaker state lock poisoned")
+        *self
+            .state
+            .read()
+            .expect("circuit breaker state lock poisoned")
     }
 
     /// Check whether a request should be allowed through.
@@ -373,7 +376,7 @@ mod tests {
     #[test]
     fn test_half_open_after_cooldown() {
         let cb = CircuitBreaker::new(test_config()); // 50ms cooldown
-        // Trip the circuit
+                                                     // Trip the circuit
         cb.record_success();
         cb.record_success();
         cb.record_failure();

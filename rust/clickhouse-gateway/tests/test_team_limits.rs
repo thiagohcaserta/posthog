@@ -15,10 +15,7 @@ fn limits_with(user: &str, max: u32) -> TeamLimits {
 }
 
 fn multi_limits(entries: &[(&str, u32)]) -> TeamLimits {
-    let limits: HashMap<String, u32> = entries
-        .iter()
-        .map(|(k, v)| (k.to_string(), *v))
-        .collect();
+    let limits: HashMap<String, u32> = entries.iter().map(|(k, v)| (k.to_string(), *v)).collect();
     TeamLimits::with_limits(limits)
 }
 
@@ -169,10 +166,7 @@ fn test_log_comment_adds_gateway_fields() {
         "gateway_version should be a string"
     );
     assert!(
-        !parsed["gateway_version"]
-            .as_str()
-            .unwrap()
-            .is_empty(),
+        !parsed["gateway_version"].as_str().unwrap().is_empty(),
         "gateway_version should not be empty"
     );
 }

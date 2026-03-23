@@ -3,15 +3,7 @@ use crate::query::QueryRequest;
 
 /// Patterns that indicate a write operation in SQL.
 const WRITE_PATTERNS: &[&str] = &[
-    "INSERT",
-    "CREATE",
-    "DROP",
-    "ALTER",
-    "TRUNCATE",
-    "RENAME",
-    "ATTACH",
-    "DETACH",
-    "OPTIMIZE",
+    "INSERT", "CREATE", "DROP", "ALTER", "TRUNCATE", "RENAME", "ATTACH", "DETACH", "OPTIMIZE",
     "KILL",
 ];
 
@@ -33,10 +25,7 @@ pub fn validate_readonly(req: &QueryRequest) -> Result<(), GatewayError> {
 
 /// Enforces the max_execution_time ceiling from server config.
 /// Callers cannot set a value higher than the workload's configured maximum.
-pub fn enforce_settings_ceiling(
-    settings: &mut serde_json::Value,
-    config_max_execution_time: u32,
-) {
+pub fn enforce_settings_ceiling(settings: &mut serde_json::Value, config_max_execution_time: u32) {
     if let Some(obj) = settings.as_object_mut() {
         if let Some(met) = obj.get("max_execution_time") {
             if let Some(requested) = met.as_u64() {

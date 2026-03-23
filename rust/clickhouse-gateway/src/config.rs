@@ -95,9 +95,10 @@ impl Config {
             crate::routing::Workload::Logs => {
                 (self.logs_max_concurrent, self.logs_max_execution_time)
             }
-            crate::routing::Workload::Endpoints => {
-                (self.endpoints_max_concurrent, self.endpoints_max_execution_time)
-            }
+            crate::routing::Workload::Endpoints => (
+                self.endpoints_max_concurrent,
+                self.endpoints_max_execution_time,
+            ),
             crate::routing::Workload::Default => {
                 (self.online_max_concurrent, self.online_max_execution_time)
             }

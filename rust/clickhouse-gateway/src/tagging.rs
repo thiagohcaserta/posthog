@@ -12,10 +12,7 @@ const GATEWAY_VERSION: &str = env!("CARGO_PKG_VERSION");
 ///
 /// Gateway fields (`gateway_request_id`, `gateway_version`) are always added
 /// and take precedence over any caller-supplied tags with the same keys.
-pub fn build_log_comment(
-    query_tags: &Option<Value>,
-    gateway_request_id: &str,
-) -> String {
+pub fn build_log_comment(query_tags: &Option<Value>, gateway_request_id: &str) -> String {
     let mut comment = match query_tags {
         Some(tags) if tags.is_object() => tags.clone(),
         _ => json!({}),

@@ -49,8 +49,9 @@ fn test_heuristic_metadata_query_cheap() {
 #[test]
 fn test_heuristic_simple_select() {
     let scheduler = make_scheduler();
-    let cost = scheduler
-        .heuristic_cost("SELECT count() FROM events WHERE team_id = 42 AND timestamp > now() - INTERVAL 1 DAY");
+    let cost = scheduler.heuristic_cost(
+        "SELECT count() FROM events WHERE team_id = 42 AND timestamp > now() - INTERVAL 1 DAY",
+    );
 
     assert!((cost.slot_weight - 1.0).abs() < f64::EPSILON);
     assert!(!cost.uses_index);
@@ -97,8 +98,7 @@ fn test_heuristic_group_by_adds_cost() {
 #[test]
 fn test_heuristic_distinct_adds_cost() {
     let scheduler = make_scheduler();
-    let cost = scheduler
-        .heuristic_cost("SELECT DISTINCT event FROM events WHERE team_id = 1");
+    let cost = scheduler.heuristic_cost("SELECT DISTINCT event FROM events WHERE team_id = 1");
 
     // base 1.0 + DISTINCT 0.5 = 1.5
     assert!((cost.slot_weight - 1.5).abs() < f64::EPSILON);

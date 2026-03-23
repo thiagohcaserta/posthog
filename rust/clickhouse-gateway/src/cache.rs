@@ -105,13 +105,7 @@ impl QueryCache {
     ///
     /// Failures are logged but never propagated — a cache write miss should
     /// not fail the request.
-    pub async fn set(
-        &self,
-        team_id: u64,
-        sql_hash: &str,
-        result: &CachedResult,
-        ttl_seconds: u64,
-    ) {
+    pub async fn set(&self, team_id: u64, sql_hash: &str, result: &CachedResult, ttl_seconds: u64) {
         if !self.enabled {
             return;
         }
@@ -292,7 +286,9 @@ mod tests {
 
     #[test]
     fn test_is_write_query_create() {
-        assert!(is_write_query("CREATE TABLE foo (id UInt64) ENGINE = Memory"));
+        assert!(is_write_query(
+            "CREATE TABLE foo (id UInt64) ENGINE = Memory"
+        ));
     }
 
     #[test]

@@ -54,8 +54,7 @@ impl TeamLimits {
         }
     }
 
-    /// Create a `TeamLimits` with custom per-user limits (for testing).
-    #[cfg(test)]
+    /// Create a `TeamLimits` with custom per-user limits.
     pub fn with_limits(limits: HashMap<String, u32>) -> Self {
         Self {
             counters: RwLock::new(HashMap::new()),
@@ -69,7 +68,10 @@ impl TeamLimits {
     /// to [`DEFAULT_LIMIT_FALLBACK`].
     pub fn limit_for_user(&self, ch_user: &str) -> u32 {
         let key = ch_user.to_uppercase();
-        self.limits.get(&key).copied().unwrap_or(DEFAULT_LIMIT_FALLBACK)
+        self.limits
+            .get(&key)
+            .copied()
+            .unwrap_or(DEFAULT_LIMIT_FALLBACK)
     }
 
     /// Attempt to acquire a concurrency slot for `(team_id, ch_user)`.
@@ -165,6 +167,7 @@ impl TeamLimits {
 /// Held by the query handler for the duration of the ClickHouse request.
 /// When the query completes (or the handler is cancelled), the permit is
 /// dropped and the counter is decremented.
+#[derive(Debug)]
 pub struct TeamPermit {
     counter: Arc<AtomicU32>,
     /// Stored for logging/debugging only.
@@ -208,6 +211,7 @@ mod tests {
             endpoints_max_execution_time: 120,
             metrics_port: 9090,
             log_level: "info".to_string(),
+            explain_enabled: true,
         }
     }
 
@@ -231,8 +235,12 @@ mod tests {
         limits.insert("API".to_string(), 2);
         let tl = TeamLimits::with_limits(limits);
 
-        let _p1 = tl.try_acquire(1, "API").expect("first acquire should succeed");
-        let _p2 = tl.try_acquire(1, "API").expect("second acquire should succeed");
+        let _p1 = tl
+            .try_acquire(1, "API")
+            .expect("first acquire should succeed");
+        let _p2 = tl
+            .try_acquire(1, "API")
+            .expect("second acquire should succeed");
 
         assert_eq!(tl.current_count(1, "API"), 2);
     }
@@ -243,7 +251,9 @@ mod tests {
         limits.insert("API".to_string(), 1);
         let tl = TeamLimits::with_limits(limits);
 
-        let _p1 = tl.try_acquire(1, "API").expect("first acquire should succeed");
+        let _p1 = tl
+            .try_acquire(1, "API")
+            .expect("first acquire should succeed");
         let result = tl.try_acquire(1, "API");
 
         assert!(result.is_err());
@@ -275,7 +285,9 @@ mod tests {
         assert_eq!(tl.current_count(1, "API"), 0);
 
         // Should be able to acquire again.
-        let _p2 = tl.try_acquire(1, "API").expect("should succeed after release");
+        let _p2 = tl
+            .try_acquire(1, "API")
+            .expect("should succeed after release");
         assert_eq!(tl.current_count(1, "API"), 1);
     }
 
@@ -286,7 +298,9 @@ mod tests {
         let tl = TeamLimits::with_limits(limits);
 
         let _p1 = tl.try_acquire(1, "API").expect("team 1 should succeed");
-        let _p2 = tl.try_acquire(2, "API").expect("team 2 should succeed independently");
+        let _p2 = tl
+            .try_acquire(2, "API")
+            .expect("team 2 should succeed independently");
 
         assert_eq!(tl.current_count(1, "API"), 1);
         assert_eq!(tl.current_count(2, "API"), 1);

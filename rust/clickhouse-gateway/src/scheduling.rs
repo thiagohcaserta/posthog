@@ -89,12 +89,7 @@ impl Scheduler {
 
     /// Run `EXPLAIN PLAN indexes=1, json=1` on ClickHouse and parse the result
     /// to estimate query cost from granule selectivity.
-    async fn explain_cost(
-        &self,
-        client: &reqwest::Client,
-        host: &str,
-        sql: &str,
-    ) -> QueryCost {
+    async fn explain_cost(&self, client: &reqwest::Client, host: &str, sql: &str) -> QueryCost {
         let explain_sql = format!("EXPLAIN PLAN indexes=1, json=1 {sql}");
         let url = format!("{host}/");
 
@@ -329,8 +324,7 @@ mod tests {
             }
         ]);
 
-        let result =
-            scheduler.parse_explain_response(&serde_json::to_string(&json).unwrap());
+        let result = scheduler.parse_explain_response(&serde_json::to_string(&json).unwrap());
         assert!(result.is_none());
     }
 

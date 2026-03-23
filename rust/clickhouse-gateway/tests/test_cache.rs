@@ -126,9 +126,7 @@ fn test_is_write_query_system() {
 #[test]
 fn test_is_write_query_with_statement() {
     // WITH ... SELECT is a read query
-    assert!(!is_write_query(
-        "WITH cte AS (SELECT 1) SELECT * FROM cte"
-    ));
+    assert!(!is_write_query("WITH cte AS (SELECT 1) SELECT * FROM cte"));
 }
 
 // ---------------------------------------------------------------------------

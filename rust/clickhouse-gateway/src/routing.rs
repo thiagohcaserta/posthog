@@ -65,9 +65,7 @@ impl WorkloadRouter {
     /// Select a host for the given workload using round-robin.
     pub fn route(&self, workload: &Workload) -> &str {
         let (hosts, counter) = match workload {
-            Workload::Online | Workload::Default => {
-                (&self.online_hosts, &self.online_counter)
-            }
+            Workload::Online | Workload::Default => (&self.online_hosts, &self.online_counter),
             Workload::Offline => (&self.offline_hosts, &self.offline_counter),
             Workload::Logs => (&self.logs_hosts, &self.logs_counter),
             Workload::Endpoints => (&self.endpoints_hosts, &self.endpoints_counter),
@@ -143,8 +141,14 @@ mod tests {
 
     #[test]
     fn test_workload_from_str() {
-        assert_eq!(Workload::from_str_value("ONLINE").unwrap(), Workload::Online);
-        assert_eq!(Workload::from_str_value("offline").unwrap(), Workload::Offline);
+        assert_eq!(
+            Workload::from_str_value("ONLINE").unwrap(),
+            Workload::Online
+        );
+        assert_eq!(
+            Workload::from_str_value("offline").unwrap(),
+            Workload::Offline
+        );
         assert_eq!(Workload::from_str_value("Logs").unwrap(), Workload::Logs);
         assert_eq!(
             Workload::from_str_value("ENDPOINTS").unwrap(),

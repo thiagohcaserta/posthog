@@ -33,6 +33,7 @@ fn make_gateway_config() -> Config {
         endpoints_max_execution_time: 120,
         metrics_port: 9090,
         log_level: "info".to_string(),
+        explain_enabled: true,
     }
 }
 
@@ -52,7 +53,7 @@ fn test_closed_allows_requests() {
 #[test]
 fn test_open_rejects_requests() {
     let cb = CircuitBreaker::new(make_config(60_000)); // long cooldown
-    // Trip the breaker: 2 successes + 2 failures = 50% error rate at minimum_requests=4
+                                                       // Trip the breaker: 2 successes + 2 failures = 50% error rate at minimum_requests=4
     cb.record_success();
     cb.record_success();
     cb.record_failure();

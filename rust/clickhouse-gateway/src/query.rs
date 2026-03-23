@@ -51,8 +51,8 @@ pub async fn handle_query(
     let start = Instant::now();
 
     // Parse and validate workload
-    let workload = Workload::from_str_value(&req.workload)
-        .map_err(|e| GatewayError::InvalidWorkload(e))?;
+    let workload =
+        Workload::from_str_value(&req.workload).map_err(|e| GatewayError::InvalidWorkload(e))?;
 
     // Validate read-only constraint
     validation::validate_readonly(&req)?;
@@ -61,7 +61,10 @@ pub async fn handle_query(
     let (_max_concurrent, max_execution_time) = state.config.limits_for_workload(&workload);
 
     // Enforce settings ceiling
-    let mut settings = req.settings.clone().unwrap_or_else(|| serde_json::json!({}));
+    let mut settings = req
+        .settings
+        .clone()
+        .unwrap_or_else(|| serde_json::json!({}));
     validation::enforce_settings_ceiling(&mut settings, max_execution_time);
 
     // Always set max_execution_time to the config ceiling
@@ -149,7 +152,10 @@ async fn execute_clickhouse_query(
             "max_execution_time".to_string(),
             max_execution_time.to_string(),
         ),
-        ("output_format_json_quote_64bit_integers".to_string(), "0".to_string()),
+        (
+            "output_format_json_quote_64bit_integers".to_string(),
+            "0".to_string(),
+        ),
     ];
 
     // Merge caller settings into query params
@@ -215,9 +221,10 @@ async fn execute_clickhouse_query(
         })?;
 
     let status = resp.status();
-    let body = resp.text().await.map_err(|e| {
-        GatewayError::ClickHouseError(format!("failed to read response body: {e}"))
-    })?;
+    let body = resp
+        .text()
+        .await
+        .map_err(|e| GatewayError::ClickHouseError(format!("failed to read response body: {e}")))?;
 
     if !status.is_success() {
         warn!(
@@ -245,16 +252,15 @@ async fn execute_clickhouse_query(
         GatewayError::ClickHouseError(format!("failed to parse response JSON: {e}"))
     })?;
 
-    let rows = parsed["rows"]
-        .as_u64()
-        .unwrap_or(0);
+    let rows = parsed["rows"].as_u64().unwrap_or(0);
 
-    let bytes_read = parsed["statistics"]["bytes_read"]
-        .as_u64()
-        .unwrap_or(0);
+    let bytes_read = parsed["statistics"]["bytes_read"].as_u64().unwrap_or(0);
 
     Ok(ClickHouseResponse {
-        data: parsed.get("data").cloned().unwrap_or(serde_json::Value::Array(vec![])),
+        data: parsed
+            .get("data")
+            .cloned()
+            .unwrap_or(serde_json::Value::Array(vec![])),
         rows,
         bytes_read,
     })
