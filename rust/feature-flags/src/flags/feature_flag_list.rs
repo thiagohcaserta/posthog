@@ -17,25 +17,25 @@ impl FeatureFlagList {
         }
     }
 
-    /// Parses a JSON Value from hypercache into flags and optional evaluation metadata.
+    /// Parses a JSON Value from hypercache into flags and evaluation metadata.
     ///
     /// Handles:
-    /// - Null values (returns empty vec)
-    /// - Sentinel "__missing__" value (returns empty vec)
+    /// - Null values (returns empty vec with default metadata)
+    /// - Sentinel "__missing__" value (returns empty vec with default metadata)
     /// - Standard hypercache format `{"flags": [...], "evaluation_metadata": {...}}`
     pub fn parse_hypercache_value(
         data: serde_json::Value,
         team_id: TeamId,
-    ) -> Result<(Vec<FeatureFlag>, Option<EvaluationMetadata>), FlagError> {
+    ) -> Result<(Vec<FeatureFlag>, EvaluationMetadata), FlagError> {
         // Handle null (can happen when hypercache returns empty)
         if data.is_null() {
-            return Ok((vec![], None));
+            return Ok((vec![], EvaluationMetadata::default()));
         }
 
         // Check for the sentinel value indicating no flags for this team
         if data.as_str() == Some(HYPER_CACHE_EMPTY_VALUE) {
             tracing::debug!("Hypercache sentinel (no flags) for team {}", team_id);
-            return Ok((vec![], None));
+            return Ok((vec![], EvaluationMetadata::default()));
         }
 
         // Parse the hypercache format: {"flags": [...], "evaluation_metadata": {...}}
@@ -59,7 +59,15 @@ impl FeatureFlagList {
 
         tracing::debug!("Parsed {} flags for team {}", wrapper.flags.len(), team_id);
 
-        Ok((wrapper.flags, wrapper.evaluation_metadata))
+        let mut evaluation_metadata = wrapper.evaluation_metadata;
+        if evaluation_metadata.dependency_stages.is_empty() && !wrapper.flags.is_empty() {
+            // PG fallback: flags loaded from Postgres have no dependency metadata.
+            // Place all flags in a single stage so they still get evaluated.
+            evaluation_metadata.dependency_stages =
+                vec![wrapper.flags.iter().map(|f| f.id).collect()];
+        }
+
+        Ok((wrapper.flags, evaluation_metadata))
     }
 
     /// Returns feature flags from postgres given a team_id
@@ -639,13 +647,20 @@ mod tests {
                     "deleted": false,
                     "filters": { "groups": [] }
                 }
-            ]
+            ],
+            "evaluation_metadata": {
+                "dependency_stages": [[1, 2]],
+                "flags_with_missing_deps": [],
+                "transitive_deps": {}
+            }
         });
 
         let result = FeatureFlagList::parse_hypercache_value(data, 123);
         assert!(result.is_ok());
         let (flags, metadata) = result.unwrap();
-        assert!(metadata.is_none());
+        assert_eq!(metadata.dependency_stages, vec![vec![1, 2]]);
+        assert!(metadata.flags_with_missing_deps.is_empty());
+        assert!(metadata.transitive_deps.is_empty());
         assert_eq!(flags.len(), 2);
         assert_eq!(flags[0].key, "test_flag");
         assert!(flags[0].active);
@@ -804,17 +819,19 @@ mod tests {
         let result = FeatureFlagList::parse_hypercache_value(data, 123);
         assert!(result.is_ok());
         let (flags, evaluation_metadata) = result.unwrap();
-        let meta = evaluation_metadata.unwrap();
-        assert_eq!(meta.dependency_stages.len(), 2);
-        assert_eq!(meta.dependency_stages[0], vec![766, 768, 769]);
-        assert_eq!(meta.dependency_stages[1], vec![765]);
-        assert_eq!(meta.flags_with_missing_deps, vec![768]);
-        assert_eq!(meta.transitive_deps.len(), 4);
-        assert_eq!(meta.transitive_deps[&765].len(), 1);
-        assert!(meta.transitive_deps[&765].contains(&766));
-        assert!(meta.transitive_deps[&766].is_empty());
-        assert!(meta.transitive_deps[&768].is_empty());
-        assert!(meta.transitive_deps[&769].is_empty());
+        assert_eq!(evaluation_metadata.dependency_stages.len(), 2);
+        assert_eq!(
+            evaluation_metadata.dependency_stages[0],
+            vec![766, 768, 769]
+        );
+        assert_eq!(evaluation_metadata.dependency_stages[1], vec![765]);
+        assert_eq!(evaluation_metadata.flags_with_missing_deps, vec![768]);
+        assert_eq!(evaluation_metadata.transitive_deps.len(), 4);
+        assert_eq!(evaluation_metadata.transitive_deps[&765].len(), 1);
+        assert!(evaluation_metadata.transitive_deps[&765].contains(&766));
+        assert!(evaluation_metadata.transitive_deps[&766].is_empty());
+        assert!(evaluation_metadata.transitive_deps[&768].is_empty());
+        assert!(evaluation_metadata.transitive_deps[&769].is_empty());
         assert_eq!(flags.len(), 4);
         assert_eq!(flags[0].key, "all-flag-with-flag-dependency");
         assert!(flags[0].active);
@@ -833,7 +850,7 @@ mod tests {
         assert!(result.is_ok());
         let (flags, metadata) = result.unwrap();
         assert!(flags.is_empty());
-        assert!(metadata.is_none());
+        assert_eq!(metadata, EvaluationMetadata::default());
     }
 
     #[test]
@@ -843,17 +860,24 @@ mod tests {
         assert!(result.is_ok());
         let (flags, metadata) = result.unwrap();
         assert!(flags.is_empty());
-        assert!(metadata.is_none());
+        assert_eq!(metadata, EvaluationMetadata::default());
     }
 
     #[test]
     fn test_parse_hypercache_value_empty_flags_array() {
-        let data = json!({"flags": []});
+        let data = json!({
+            "flags": [],
+            "evaluation_metadata": {
+                "dependency_stages": [],
+                "flags_with_missing_deps": [],
+                "transitive_deps": {}
+            }
+        });
         let result = FeatureFlagList::parse_hypercache_value(data, 123);
         assert!(result.is_ok());
         let (flags, metadata) = result.unwrap();
         assert!(flags.is_empty());
-        assert!(metadata.is_none());
+        assert_eq!(metadata, EvaluationMetadata::default());
     }
 
     #[test]
@@ -922,13 +946,20 @@ mod tests {
                     "version": 5,
                     "evaluation_runtime": "frontend"
                 }
-            ]
+            ],
+            "evaluation_metadata": {
+                "dependency_stages": [[42]],
+                "flags_with_missing_deps": [],
+                "transitive_deps": {}
+            }
         });
 
         let result = FeatureFlagList::parse_hypercache_value(data, 123);
         assert!(result.is_ok());
         let (flags, metadata) = result.unwrap();
-        assert!(metadata.is_none());
+        assert_eq!(metadata.dependency_stages, vec![vec![42]]);
+        assert!(metadata.flags_with_missing_deps.is_empty());
+        assert!(metadata.transitive_deps.is_empty());
         assert_eq!(flags.len(), 1);
         let flag = &flags[0];
         assert_eq!(flag.id, 42);
@@ -939,6 +970,42 @@ mod tests {
         assert_eq!(flag.evaluation_runtime, Some("frontend".to_string()));
         assert_eq!(flag.filters.groups.len(), 1);
         assert_eq!(flag.filters.groups[0].rollout_percentage, Some(50.0));
+    }
+
+    #[test]
+    fn test_parse_hypercache_value_safety_net_populates_single_stage() {
+        // evaluation_metadata is present but dependency_stages is empty
+        let data = json!({
+            "flags": [
+                {"id": 10, "key": "a", "team_id": 1, "active": true, "deleted": false, "filters": {"groups": []}},
+                {"id": 20, "key": "b", "team_id": 1, "active": true, "deleted": false, "filters": {"groups": []}}
+            ],
+            "evaluation_metadata": {
+                "dependency_stages": [],
+                "flags_with_missing_deps": [],
+                "transitive_deps": {}
+            }
+        });
+        let (flags, metadata) = FeatureFlagList::parse_hypercache_value(data, 1).unwrap();
+        assert_eq!(flags.len(), 2);
+        assert_eq!(metadata.dependency_stages.len(), 1);
+        assert!(metadata.dependency_stages[0].contains(&10));
+        assert!(metadata.dependency_stages[0].contains(&20));
+    }
+
+    #[test]
+    fn test_parse_hypercache_value_missing_evaluation_metadata_fails() {
+        // evaluation_metadata is required in cache entries; missing field must fail
+        let data = json!({
+            "flags": [
+                {"id": 1, "key": "flag", "team_id": 1, "active": true, "deleted": false, "filters": {"groups": []}}
+            ]
+        });
+        let result = FeatureFlagList::parse_hypercache_value(data, 1);
+        assert!(matches!(
+            result,
+            Err(FlagError::DataParsingErrorWithContext(_))
+        ));
     }
 
     #[test]

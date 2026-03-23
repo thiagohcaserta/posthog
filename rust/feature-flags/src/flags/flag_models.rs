@@ -47,7 +47,7 @@ where
 
 /// Pre-computed dependency metadata, built by Django at cache-write time.
 /// Shipped as a top-level field alongside the flags array in the hypercache.
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
 pub struct EvaluationMetadata {
     /// Flag IDs grouped by evaluation stage. Stage 0 (no deps) first.
     pub dependency_stages: Vec<Vec<i32>>,
@@ -61,12 +61,15 @@ pub struct EvaluationMetadata {
     pub transitive_deps: HashMap<i32, HashSet<i32>>,
 }
 
-/// Wrapper struct for deserializing hypercache format: {"flags": [...]}
+/// Wrapper struct for deserializing hypercache format:
+/// `{"flags": [...], "evaluation_metadata": {...}}`
+///
+/// `evaluation_metadata` is always present in cache entries (written by Django).
+/// The PG fallback path constructs this struct directly with `Default::default()`.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct HypercacheFlagsWrapper {
     pub flags: Vec<FeatureFlag>,
-    #[serde(default)]
-    pub evaluation_metadata: Option<EvaluationMetadata>,
+    pub evaluation_metadata: EvaluationMetadata,
 }
 
 /// New holdout format: `{"id": 42, "exclusion_percentage": 10}`.
@@ -219,8 +222,6 @@ pub struct FeatureFlagList {
     #[serde(skip)]
     pub filtered_out_flag_ids: HashSet<i32>,
     /// Pre-computed dependency metadata from Django's hypercache.
-    /// Present when the cache was written by new Django code; absent for PG fallback
-    /// or old cache entries.
     #[serde(skip)]
-    pub evaluation_metadata: Option<EvaluationMetadata>,
+    pub evaluation_metadata: EvaluationMetadata,
 }

@@ -176,7 +176,7 @@ impl FlagService {
                 let flags = FeatureFlagList::from_pg(pg_client, team_id).await?;
                 let wrapper = crate::flags::flag_models::HypercacheFlagsWrapper {
                     flags,
-                    evaluation_metadata: None,
+                    evaluation_metadata: Default::default(),
                 };
                 let value = serde_json::to_value(&wrapper).map_err(|e| {
                     tracing::error!(
@@ -548,7 +548,7 @@ mod tests {
         // Serialize exactly like Django does for large payloads: JSON -> Pickle -> Zstd
         let wrapper = HypercacheFlagsWrapper {
             flags: large_flags.flags.clone(),
-            evaluation_metadata: None,
+            evaluation_metadata: Default::default(),
         };
         let json_string = serde_json::to_string(&wrapper).expect("Failed to serialize to JSON");
 
