@@ -1,9 +1,15 @@
 from contextlib import contextmanager
+from typing import Iterator
 
 import pytest
 from unittest.mock import MagicMock, patch
 
 from posthog.clickhouse.client.connection import ProxyClient, get_client_from_pool, get_http_client
+
+
+@contextmanager
+def _mock_http_client(client: MagicMock) -> Iterator[MagicMock]:
+    yield client
 
 
 class TestDefaultUsesHTTP:
@@ -13,9 +19,10 @@ class TestDefaultUsesHTTP:
 
         with patch(
             "posthog.clickhouse.client.connection.get_http_client",
-            return_value=contextmanager(lambda: (yield mock_http_client))(),
+            return_value=_mock_http_client(mock_http_client),
         ) as mock_get_http:
             with patch("posthog.clickhouse.client.connection.settings") as mock_settings:
+                mock_settings.CLICKHOUSE_GATEWAY_ENABLED = False
                 mock_settings.CLICKHOUSE_USE_HTTP = True
                 mock_settings.CLICKHOUSE_USE_HTTP_PER_TEAM = set()
                 get_client_from_pool()
@@ -25,9 +32,10 @@ class TestDefaultUsesHTTP:
     def test_default_uses_http_regardless_of_team(self, team_id):
         with patch(
             "posthog.clickhouse.client.connection.get_http_client",
-            return_value=contextmanager(lambda: (yield MagicMock()))(),
+            return_value=_mock_http_client(MagicMock()),
         ) as mock_get_http:
             with patch("posthog.clickhouse.client.connection.settings") as mock_settings:
+                mock_settings.CLICKHOUSE_GATEWAY_ENABLED = False
                 mock_settings.CLICKHOUSE_USE_HTTP = True
                 mock_settings.CLICKHOUSE_USE_HTTP_PER_TEAM = set()
                 get_client_from_pool(team_id=team_id)
@@ -40,6 +48,7 @@ class TestEnvVarCanForceTCP:
         mock_pool.get_client.return_value = MagicMock()
 
         with patch("posthog.clickhouse.client.connection.settings") as mock_settings:
+            mock_settings.CLICKHOUSE_GATEWAY_ENABLED = False
             mock_settings.CLICKHOUSE_USE_HTTP = False
             mock_settings.CLICKHOUSE_USE_HTTP_PER_TEAM = set()
             with patch("posthog.clickhouse.client.connection.get_pool", return_value=mock_pool) as mock_get_pool:
@@ -52,9 +61,10 @@ class TestPerTeamOverride:
     def test_per_team_override_routes_to_http(self):
         with patch(
             "posthog.clickhouse.client.connection.get_http_client",
-            return_value=contextmanager(lambda: (yield MagicMock()))(),
+            return_value=_mock_http_client(MagicMock()),
         ) as mock_get_http:
             with patch("posthog.clickhouse.client.connection.settings") as mock_settings:
+                mock_settings.CLICKHOUSE_GATEWAY_ENABLED = False
                 mock_settings.CLICKHOUSE_USE_HTTP = False
                 mock_settings.CLICKHOUSE_USE_HTTP_PER_TEAM = {42}
                 get_client_from_pool(team_id=42)
@@ -65,6 +75,7 @@ class TestPerTeamOverride:
         mock_pool.get_client.return_value = MagicMock()
 
         with patch("posthog.clickhouse.client.connection.settings") as mock_settings:
+            mock_settings.CLICKHOUSE_GATEWAY_ENABLED = False
             mock_settings.CLICKHOUSE_USE_HTTP = False
             mock_settings.CLICKHOUSE_USE_HTTP_PER_TEAM = {42}
             with patch("posthog.clickhouse.client.connection.get_pool", return_value=mock_pool):
@@ -99,7 +110,7 @@ class TestProxyClientExecute:
         mock_client.query.return_value = mock_result
 
         proxy = ProxyClient(mock_client)
-        settings = {"max_threads": 4}
+        settings: dict[str, object] = {"max_threads": 4}
         proxy.execute("SELECT 1", query_id="test-id", settings=settings)
 
         assert settings["query_id"] == "test-id"

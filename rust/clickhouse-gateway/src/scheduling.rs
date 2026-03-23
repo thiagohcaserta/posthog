@@ -33,6 +33,7 @@ pub enum CostMethod {
 /// containing a JSON array of plan nodes. Each node may contain an `Indexes`
 /// field with primary-key selectivity information we use for cost estimation.
 #[derive(Deserialize, Debug)]
+#[allow(dead_code)]
 struct ExplainPlanNode {
     #[serde(rename = "Node Type")]
     node_type: Option<String>,
@@ -136,11 +137,11 @@ impl Scheduler {
         let mut total_initial: u64 = 0;
         let mut total_selected: u64 = 0;
         let mut found_index = false;
-        let mut total_parts: u64 = 0;
+        let mut _total_parts: u64 = 0;
 
         for node in &nodes {
             if let Some(parts) = node.parts {
-                total_parts += parts;
+                _total_parts += parts;
             }
 
             if let Some(indexes) = &node.indexes {

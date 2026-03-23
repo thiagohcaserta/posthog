@@ -52,7 +52,7 @@ pub async fn handle_query(
 
     // Parse and validate workload
     let workload =
-        Workload::from_str_value(&req.workload).map_err(|e| GatewayError::InvalidWorkload(e))?;
+        Workload::from_str_value(&req.workload).map_err(GatewayError::InvalidWorkload)?;
 
     // Validate read-only constraint
     validation::validate_readonly(&req)?;

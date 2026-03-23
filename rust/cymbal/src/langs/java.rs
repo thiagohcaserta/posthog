@@ -149,7 +149,7 @@ impl<'a> From<(&'a RawJavaFrame, StackFrame<'a>)> for Frame {
         let mut f = Frame {
             frame_id: FrameId::placeholder(),
             mangled_name: raw.function.clone(),
-            line: Some(remapped.line() as u32),
+            line: remapped.line().map(|l| l as u32),
             column: None,
             source: remapped.file().map(ToString::to_string),
             in_app: raw.meta.in_app,
