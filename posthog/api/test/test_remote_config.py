@@ -132,7 +132,10 @@ class TestRemoteConfig(APIBaseTest, QueryMatchingTest):
         assert response.status_code == status.HTTP_200_OK
         assert "ETag" in response.headers
         assert response.headers["ETag"].startswith('"') and response.headers["ETag"].endswith('"')
-        assert response.headers["Cache-Control"] == "public, max-age=3600, stale-while-revalidate=86400"
+        assert (
+            response.headers["Cache-Control"]
+            == "public, max-age=3600, stale-while-revalidate=86400, stale-if-error=86400"
+        )
         assert f"token:{self.team.api_token}" in response.headers["Cache-Tag"]
         assert "posthog-js-" in response.headers["Cache-Tag"]
 
@@ -192,7 +195,10 @@ class TestRemoteConfig(APIBaseTest, QueryMatchingTest):
             HTTP_IF_NONE_MATCH=etag,
         )
         assert response.status_code == status.HTTP_304_NOT_MODIFIED
-        assert response.headers["Cache-Control"] == "public, max-age=3600, stale-while-revalidate=86400"
+        assert (
+            response.headers["Cache-Control"]
+            == "public, max-age=3600, stale-while-revalidate=86400, stale-if-error=86400"
+        )
 
     @patch("posthog.models.remote_config.get_js_content", return_value="[MOCKED_ARRAY_JS_CONTENT]")
     def test_valid_array_uses_config_js_cache(self, mock_get_array_js_content):

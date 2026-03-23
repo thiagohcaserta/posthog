@@ -264,19 +264,23 @@ class TestGetManifestResilience(SimpleTestCase):
         _reset_caches()
 
     @override_settings(POSTHOG_JS_S3_BUCKET="test-bucket")
-    def test_negative_caches_missing_manifest(self):
-        # No manifest in Redis — first call should hit Redis, second should not
+    @patch("posthog.models.snippet_versioning.object_storage.read", return_value=None)
+    def test_negative_caches_missing_manifest(self, _mock_s3):
+        # No manifest in Redis or S3 — first call should try both, second should not
         with patch("posthog.models.snippet_versioning.cache") as mock_cache:
             mock_cache.get.return_value = None
+            mock_cache.set = lambda *a, **kw: None
             assert resolve_version("1") is None
             assert resolve_version("1") is None
             # Only one Redis call despite two resolve_version calls
             assert mock_cache.get.call_count == 1
 
     @override_settings(POSTHOG_JS_S3_BUCKET="test-bucket")
-    def test_negative_cache_expires(self):
+    @patch("posthog.models.snippet_versioning.object_storage.read", return_value=None)
+    def test_negative_cache_expires(self, _mock_s3):
         with patch("posthog.models.snippet_versioning.cache") as mock_cache:
             mock_cache.get.return_value = None
+            mock_cache.set = lambda *a, **kw: None
             assert resolve_version("1") is None
 
             # Expire the negative cache
@@ -286,15 +290,19 @@ class TestGetManifestResilience(SimpleTestCase):
             assert mock_cache.get.call_count == 2
 
     @override_settings(POSTHOG_JS_S3_BUCKET="test-bucket")
-    def test_redis_connection_error_returns_none(self):
+    @patch("posthog.models.snippet_versioning.object_storage.read", return_value=None)
+    def test_redis_connection_error_returns_none(self, _mock_s3):
         with patch("posthog.models.snippet_versioning.cache") as mock_cache:
             mock_cache.get.side_effect = ConnectionError("Redis unavailable")
+            mock_cache.set = lambda *a, **kw: None
             assert resolve_version("1") is None
 
     @override_settings(POSTHOG_JS_S3_BUCKET="test-bucket")
-    def test_redis_connection_error_is_negative_cached(self):
+    @patch("posthog.models.snippet_versioning.object_storage.read", return_value=None)
+    def test_redis_connection_error_is_negative_cached(self, _mock_s3):
         with patch("posthog.models.snippet_versioning.cache") as mock_cache:
             mock_cache.get.side_effect = ConnectionError("Redis unavailable")
+            mock_cache.set = lambda *a, **kw: None
             assert resolve_version("1") is None
             assert resolve_version("1") is None
             # Only one Redis attempt despite two calls
@@ -317,6 +325,65 @@ class TestGetManifestResilience(SimpleTestCase):
 
         # Should now resolve
         assert resolve_version("1") == "1.358.0"
+
+    @override_settings(POSTHOG_JS_S3_BUCKET="test-bucket")
+    @patch("posthog.models.snippet_versioning.object_storage.read")
+    def test_recovers_manifest_from_s3_on_redis_miss(self, mock_s3_read):
+        manifest = _make_manifest(
+            versions=["1.358.0"],
+            pointers={"1": "1.358.0", "1.358": "1.358.0"},
+        )
+        mock_s3_read.return_value = json.dumps(manifest)
+
+        # Redis is empty, but S3 has the manifest
+        assert resolve_version("1") == "1.358.0"
+        mock_s3_read.assert_called_once_with(sv.S3_MANIFEST_KEY, bucket="test-bucket", missing_ok=True)
+
+    @override_settings(POSTHOG_JS_S3_BUCKET="test-bucket")
+    @patch("posthog.models.snippet_versioning.object_storage.read")
+    def test_s3_recovery_backfills_redis(self, mock_s3_read):
+        manifest = _make_manifest(
+            versions=["1.358.0"],
+            pointers={"1": "1.358.0", "1.358": "1.358.0"},
+        )
+        mock_s3_read.return_value = json.dumps(manifest)
+
+        assert resolve_version("1") == "1.358.0"
+
+        # Redis should now have the manifest
+        raw = cache.get(REDIS_POINTER_MAP_KEY)
+        assert raw is not None
+        assert json.loads(raw)["pointers"]["1"] == "1.358.0"
+
+    @override_settings(POSTHOG_JS_S3_BUCKET="test-bucket")
+    @patch("posthog.models.snippet_versioning.object_storage.read")
+    def test_s3_recovery_works_when_redis_completely_down(self, mock_s3_read):
+        manifest = _make_manifest(
+            versions=["1.358.0"],
+            pointers={"1": "1.358.0", "1.358": "1.358.0"},
+        )
+        mock_s3_read.return_value = json.dumps(manifest)
+
+        with patch("posthog.models.snippet_versioning.cache") as mock_cache:
+            mock_cache.get.side_effect = ConnectionError("Redis unavailable")
+            mock_cache.set.side_effect = ConnectionError("Redis unavailable")
+
+            # S3 recovery succeeds and resolves correctly despite Redis being down
+            assert resolve_version("1") == "1.358.0"
+
+            # Second call uses in-process cache, no more S3 reads
+            assert resolve_version("1") == "1.358.0"
+            assert mock_s3_read.call_count == 1
+
+    @override_settings(POSTHOG_JS_S3_BUCKET="test-bucket")
+    @patch("posthog.models.snippet_versioning.object_storage.read")
+    def test_s3_recovery_is_throttled(self, mock_s3_read):
+        mock_s3_read.return_value = None  # S3 also empty
+
+        assert resolve_version("1") is None
+        assert resolve_version("1") is None
+        # S3 only called once despite two resolve_version calls
+        assert mock_s3_read.call_count == 1
 
 
 class TestSyncTask(SimpleTestCase):

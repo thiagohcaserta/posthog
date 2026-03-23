@@ -33,6 +33,7 @@ _JS_CONTENT_CACHE_MAX_SIZE = 80
 
 DEFAULT_SNIPPET_VERSION = "1"
 S3_VERSIONS_KEY = "versions.json"
+S3_MANIFEST_KEY = "manifest.json"  # Pre-validated manifest written by sync, used for S3 recovery
 S3_JS_ENTRY_POINT = "array.js"
 
 
@@ -62,7 +63,7 @@ class VersionManifest(TypedDict):
 
 
 MANIFEST_IN_PROCESS_TTL = 60  # seconds
-MANIFEST_NEGATIVE_CACHE_TTL = 10  # seconds — how long to cache "manifest not found"
+MANIFEST_NEGATIVE_CACHE_TTL = 30  # seconds — how long before retrying S3 recovery on manifest miss
 
 
 @dataclass
@@ -222,12 +223,39 @@ def get_js_content(version: Optional[str]) -> str:
     return _get_disk_js_content()
 
 
+def _recover_manifest_from_s3() -> Optional[CachedManifest]:
+    """Read the pre-validated manifest.json from S3 and backfill Redis.
+
+    This is the request-time fallback when Redis is empty. It reads the
+    manifest that was already validated and written by sync_manifest_from_s3,
+    so no artifact validation is needed on the hot path.
+    """
+    try:
+        raw = object_storage.read(S3_MANIFEST_KEY, bucket=settings.POSTHOG_JS_S3_BUCKET, missing_ok=True)
+        if raw is None:
+            return None
+
+        # Backfill Redis so other workers recover immediately
+        try:
+            cache.set(REDIS_POINTER_MAP_KEY, raw, timeout=None)
+        except Exception:
+            pass  # Redis may still be down
+
+        logger.info("Recovered manifest from S3")
+        return CachedManifest.from_json(raw)
+    except Exception as e:
+        logger.exception("Failed to recover manifest from S3")
+        capture_exception(e, additional_properties={"tag": "snippet_versioning", "recovery": "s3"})
+        return None
+
+
 def _get_manifest() -> Optional[CachedManifest]:
-    """Get version manifest from in-process cache -> Redis.
+    """Get version manifest from in-process cache -> Redis -> S3.
 
     Returns None (with disk fallback) when the manifest can't be loaded.
-    Negative results are cached in-process for MANIFEST_NEGATIVE_CACHE_TTL
-    to avoid hammering Redis on every request when it's missing or unreachable.
+    On Redis miss, attempts to recover from the pre-validated manifest.json
+    in S3. Negative results are cached in-process for MANIFEST_NEGATIVE_CACHE_TTL
+    (~30s) to throttle S3 recovery attempts.
     """
     global _cached_manifest
 
@@ -241,8 +269,7 @@ def _get_manifest() -> Optional[CachedManifest]:
     except Exception as e:
         logger.exception("Failed to read manifest from Redis")
         capture_exception(e, additional_properties={"tag": "snippet_versioning", "redis_key": REDIS_POINTER_MAP_KEY})
-        _cached_manifest = _ManifestMiss(cached_at=time.time())
-        return None
+        raw = None
 
     if raw is not None:
         try:
@@ -252,11 +279,13 @@ def _get_manifest() -> Optional[CachedManifest]:
             capture_exception(
                 e, additional_properties={"tag": "snippet_versioning", "redis_key": REDIS_POINTER_MAP_KEY}
             )
-    elif settings.POSTHOG_JS_S3_BUCKET:
-        capture_exception(
-            Exception("Version manifest not found in Redis"),
-            additional_properties={"tag": "snippet_versioning", "redis_key": REDIS_POINTER_MAP_KEY},
-        )
+
+    # Redis miss or error — try S3 recovery (throttled by negative cache TTL)
+    if settings.POSTHOG_JS_S3_BUCKET:
+        recovered = _recover_manifest_from_s3()
+        if recovered is not None:
+            _cached_manifest = recovered
+            return _cached_manifest
 
     _cached_manifest = _ManifestMiss(cached_at=time.time())
     return None
@@ -371,6 +400,15 @@ def sync_manifest_from_s3() -> VersionManifest:
 
     manifest_json = json.dumps(manifest)
     cache.set(REDIS_POINTER_MAP_KEY, manifest_json, timeout=None)
+
+    # Write validated manifest to S3 as a recovery backup. If Redis is
+    # flushed or evicted, _get_manifest can read this instead of
+    # recomputing from versions.json (which would skip artifact validation).
+    try:
+        object_storage.write(S3_MANIFEST_KEY, manifest_json, bucket=settings.POSTHOG_JS_S3_BUCKET)
+    except Exception as e:
+        logger.exception("Failed to write manifest backup to S3")
+        capture_exception(e, additional_properties={"tag": "snippet_versioning", "key": S3_MANIFEST_KEY})
 
     # Update the in-process cache *before* purging CDN so that any
     # revalidation requests that land on this worker immediately
