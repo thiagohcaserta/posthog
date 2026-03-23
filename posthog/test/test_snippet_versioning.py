@@ -255,6 +255,70 @@ class TestResolveVersion(SimpleTestCase):
         assert resolve_version("1.500") == "1.359.0"
 
 
+class TestGetManifestResilience(SimpleTestCase):
+    def setUp(self):
+        _reset_caches()
+
+    def tearDown(self):
+        cache.delete(REDIS_POINTER_MAP_KEY)
+        _reset_caches()
+
+    @override_settings(POSTHOG_JS_S3_BUCKET="test-bucket")
+    def test_negative_caches_missing_manifest(self):
+        # No manifest in Redis — first call should hit Redis, second should not
+        with patch("posthog.models.snippet_versioning.cache") as mock_cache:
+            mock_cache.get.return_value = None
+            assert resolve_version("1") is None
+            assert resolve_version("1") is None
+            # Only one Redis call despite two resolve_version calls
+            assert mock_cache.get.call_count == 1
+
+    @override_settings(POSTHOG_JS_S3_BUCKET="test-bucket")
+    def test_negative_cache_expires(self):
+        with patch("posthog.models.snippet_versioning.cache") as mock_cache:
+            mock_cache.get.return_value = None
+            assert resolve_version("1") is None
+
+            # Expire the negative cache
+            sv._cached_manifest.cached_at = 0  # type: ignore
+
+            assert resolve_version("1") is None
+            assert mock_cache.get.call_count == 2
+
+    @override_settings(POSTHOG_JS_S3_BUCKET="test-bucket")
+    def test_redis_connection_error_returns_none(self):
+        with patch("posthog.models.snippet_versioning.cache") as mock_cache:
+            mock_cache.get.side_effect = ConnectionError("Redis unavailable")
+            assert resolve_version("1") is None
+
+    @override_settings(POSTHOG_JS_S3_BUCKET="test-bucket")
+    def test_redis_connection_error_is_negative_cached(self):
+        with patch("posthog.models.snippet_versioning.cache") as mock_cache:
+            mock_cache.get.side_effect = ConnectionError("Redis unavailable")
+            assert resolve_version("1") is None
+            assert resolve_version("1") is None
+            # Only one Redis attempt despite two calls
+            assert mock_cache.get.call_count == 1
+
+    @override_settings(POSTHOG_JS_S3_BUCKET="test-bucket")
+    def test_real_manifest_replaces_negative_cache(self):
+        # Start with missing manifest
+        assert resolve_version("1") is None
+
+        # Now populate Redis with a real manifest
+        manifest = _make_manifest(
+            versions=["1.358.0"],
+            pointers={"1": "1.358.0", "1.358": "1.358.0"},
+        )
+        cache.set(REDIS_POINTER_MAP_KEY, json.dumps(manifest))
+
+        # Expire the negative cache
+        sv._cached_manifest.cached_at = 0  # type: ignore
+
+        # Should now resolve
+        assert resolve_version("1") == "1.358.0"
+
+
 class TestSyncTask(SimpleTestCase):
     def setUp(self):
         _reset_caches()

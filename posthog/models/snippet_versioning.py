@@ -62,6 +62,7 @@ class VersionManifest(TypedDict):
 
 
 MANIFEST_IN_PROCESS_TTL = 60  # seconds
+MANIFEST_NEGATIVE_CACHE_TTL = 10  # seconds — how long to cache "manifest not found"
 
 
 @dataclass
@@ -86,8 +87,19 @@ class CachedManifest:
         return (time.time() - self.cached_at) < MANIFEST_IN_PROCESS_TTL
 
 
-# In-process cache
-_cached_manifest: Optional[CachedManifest] = None
+@dataclass
+class _ManifestMiss:
+    """Sentinel: we checked Redis and the manifest wasn't there (or Redis was unreachable)."""
+
+    cached_at: float
+
+    @property
+    def is_fresh(self) -> bool:
+        return (time.time() - self.cached_at) < MANIFEST_NEGATIVE_CACHE_TTL
+
+
+# In-process cache — either a real manifest, a negative-cache miss, or None (never checked).
+_cached_manifest: Optional[CachedManifest | _ManifestMiss] = None
 
 
 def _parse_version(version: str) -> tuple[int, int, int]:
@@ -211,13 +223,27 @@ def get_js_content(version: Optional[str]) -> str:
 
 
 def _get_manifest() -> Optional[CachedManifest]:
-    """Get version manifest from in-process cache -> Redis."""
+    """Get version manifest from in-process cache -> Redis.
+
+    Returns None (with disk fallback) when the manifest can't be loaded.
+    Negative results are cached in-process for MANIFEST_NEGATIVE_CACHE_TTL
+    to avoid hammering Redis on every request when it's missing or unreachable.
+    """
     global _cached_manifest
 
     if _cached_manifest is not None and _cached_manifest.is_fresh:
+        if isinstance(_cached_manifest, _ManifestMiss):
+            return None
         return _cached_manifest
 
-    raw = cache.get(REDIS_POINTER_MAP_KEY)
+    try:
+        raw = cache.get(REDIS_POINTER_MAP_KEY)
+    except Exception as e:
+        logger.exception("Failed to read manifest from Redis")
+        capture_exception(e, additional_properties={"tag": "snippet_versioning", "redis_key": REDIS_POINTER_MAP_KEY})
+        _cached_manifest = _ManifestMiss(cached_at=time.time())
+        return None
+
     if raw is not None:
         try:
             _cached_manifest = CachedManifest.from_json(raw)
@@ -232,6 +258,7 @@ def _get_manifest() -> Optional[CachedManifest]:
             additional_properties={"tag": "snippet_versioning", "redis_key": REDIS_POINTER_MAP_KEY},
         )
 
+    _cached_manifest = _ManifestMiss(cached_at=time.time())
     return None
 
 
