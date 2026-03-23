@@ -29,11 +29,17 @@ class TestPublish(SimpleTestCase):
         assert manifest["pointers"]["1"] == "1.359.0"
         assert manifest["pointers"]["1.359"] == "1.359.0"
 
-        mock_storage.write.assert_called_once()
-        written = json.loads(mock_storage.write.call_args[0][1])
+        assert mock_storage.write.call_count == 2
+        # First write: versions.json (raw entries)
+        versions_call = mock_storage.write.call_args_list[0]
+        written = json.loads(versions_call[0][1])
         assert len(written) == 1
         assert written[0]["version"] == "1.359.0"
         assert "timestamp" in written[0]
+        # Second write: manifest.json (validated manifest backup)
+        manifest_call = mock_storage.write.call_args_list[1]
+        backup = json.loads(manifest_call[0][1])
+        assert backup["pointers"]["1"] == "1.359.0"
 
     @override_settings(POSTHOG_JS_S3_BUCKET="test-bucket")
     @patch("posthog.management.commands.snippet_version.validate_version_artifacts")
@@ -45,7 +51,8 @@ class TestPublish(SimpleTestCase):
 
         call_command("snippet_version", "publish", "1.359.0", "--accept")
 
-        written = json.loads(mock_storage.write.call_args[0][1])
+        # First write is versions.json
+        written = json.loads(mock_storage.write.call_args_list[0][0][1])
         assert len(written) == 2
         assert written[0]["version"] == "1.358.0"
         assert written[1]["version"] == "1.359.0"
@@ -136,7 +143,8 @@ class TestYank(SimpleTestCase):
 
         call_command("snippet_version", "yank", "1.359.0", "--accept")
 
-        written = json.loads(mock_storage.write.call_args[0][1])
+        # First write is versions.json
+        written = json.loads(mock_storage.write.call_args_list[0][0][1])
         assert written[1]["yanked"] is True
         assert "yanked" not in written[0]
 

@@ -7,6 +7,7 @@ from django.core.management.base import BaseCommand, CommandError
 
 from posthog.models.snippet_versioning import (
     REDIS_POINTER_MAP_KEY,
+    S3_MANIFEST_KEY,
     S3_VERSIONS_KEY,
     ManifestSyncError,
     VersionManifest,
@@ -84,8 +85,14 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS("S3 updated"))
 
     def _update_redis(self, manifest: VersionManifest) -> None:
-        cache.set(REDIS_POINTER_MAP_KEY, json.dumps(manifest), timeout=None)
+        manifest_json = json.dumps(manifest)
+        cache.set(REDIS_POINTER_MAP_KEY, manifest_json, timeout=None)
         self.stdout.write(self.style.SUCCESS(f"Redis updated with manifest: {manifest}"))
+
+        # Write validated manifest backup to S3 so that _recover_manifest_from_s3
+        # can restore from it if Redis is flushed before the next periodic sync.
+        object_storage.write(S3_MANIFEST_KEY, manifest_json, bucket=settings.POSTHOG_JS_S3_BUCKET)
+        self.stdout.write(self.style.SUCCESS("S3 manifest backup updated"))
 
     def _purge_changed(self, before: dict[str, str], after: dict[str, str]) -> None:
         changed = purge_changed_pointers(before, after)
