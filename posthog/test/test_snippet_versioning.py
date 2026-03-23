@@ -166,6 +166,16 @@ class TestGetJsContent(SimpleTestCase):
         assert len(content) > 0
 
     @override_settings(POSTHOG_JS_S3_BUCKET="test-bucket")
+    @patch("posthog.models.snippet_versioning.object_storage.read")
+    def test_falls_back_to_disk_on_s3_exception(self, mock_read):
+        from posthog.storage.object_storage import ObjectStorageError
+
+        mock_read.side_effect = ObjectStorageError("S3 connection failed")
+        content = get_js_content("1.358.0")
+        assert content is not None
+        assert len(content) > 0
+
+    @override_settings(POSTHOG_JS_S3_BUCKET="test-bucket")
     def test_rejects_invalid_resolved_version(self):
         content = get_js_content("../../../etc/passwd")
         assert content is not None
@@ -185,6 +195,10 @@ class TestValidateArtifacts(SimpleTestCase):
     def test_returns_false_when_array_js_missing(self, mock_head):
         mock_head.return_value = None
         assert validate_version_artifacts("99.99.99") is False
+
+    @override_settings(POSTHOG_JS_S3_BUCKET="")
+    def test_returns_false_when_bucket_not_configured(self):
+        assert validate_version_artifacts("1.358.0") is False
 
 
 class TestResolveVersion(SimpleTestCase):
@@ -304,6 +318,25 @@ class TestSyncTask(SimpleTestCase):
         raw = cache.get(REDIS_POINTER_MAP_KEY)
         manifest = json.loads(raw)
         assert manifest["pointers"]["1"] == "1.9.0"
+
+    @override_settings(POSTHOG_JS_S3_BUCKET="test-bucket")
+    @patch("posthog.models.snippet_versioning.object_storage.read")
+    def test_raises_when_versions_json_is_empty(self, mock_read):
+        from posthog.models.snippet_versioning import ManifestSyncError
+
+        mock_read.return_value = json.dumps([])
+        with self.assertRaises(ManifestSyncError):
+            sync_manifest_from_s3()
+
+    @override_settings(POSTHOG_JS_S3_BUCKET="test-bucket")
+    @patch("posthog.models.snippet_versioning.object_storage.read")
+    def test_raises_when_all_versions_yanked(self, mock_read):
+        from posthog.models.snippet_versioning import ManifestSyncError
+
+        entries = [{"version": "1.358.0", "timestamp": "2025-01-15T00:00:00Z", "yanked": True}]
+        mock_read.return_value = json.dumps(entries)
+        with self.assertRaises(ManifestSyncError):
+            sync_manifest_from_s3()
 
     @override_settings(POSTHOG_JS_S3_BUCKET="")
     def test_noop_when_versioning_disabled(self):

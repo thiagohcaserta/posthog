@@ -81,7 +81,7 @@ class TestPublish(SimpleTestCase):
         assert "POSTHOG_JS_S3_BUCKET" in str(ctx.exception)
 
     @override_settings(POSTHOG_JS_S3_BUCKET="test-bucket")
-    @patch("posthog.management.commands.snippet_version.RemoteConfig.purge_cdn_by_tag")
+    @patch("posthog.models.remote_config.RemoteConfig.purge_cdn_by_tag")
     @patch("posthog.management.commands.snippet_version.validate_version_artifacts")
     @patch("posthog.management.commands.snippet_version.object_storage")
     def test_publish_purges_affected_pins(self, mock_storage, mock_validate, mock_purge):
@@ -97,7 +97,7 @@ class TestPublish(SimpleTestCase):
         assert "posthog-js-1.358" not in purged_tags
 
     @override_settings(POSTHOG_JS_S3_BUCKET="test-bucket")
-    @patch("posthog.management.commands.snippet_version.RemoteConfig.purge_cdn_by_tag")
+    @patch("posthog.models.remote_config.RemoteConfig.purge_cdn_by_tag")
     @patch("posthog.management.commands.snippet_version.validate_version_artifacts")
     @patch("posthog.management.commands.snippet_version.object_storage")
     def test_publish_without_purge_flag_does_not_purge(self, mock_storage, mock_validate, mock_purge):
@@ -143,6 +143,9 @@ class TestYank(SimpleTestCase):
         raw = cache.get(REDIS_POINTER_MAP_KEY)
         manifest = json.loads(raw)
         assert manifest["pointers"]["1"] == "1.358.0"
+        assert "1.359" not in manifest["pointers"]
+        assert "1.359.0" not in manifest["versions"]
+        assert "1.358.0" in manifest["versions"]
 
     @override_settings(POSTHOG_JS_S3_BUCKET="test-bucket")
     @patch("posthog.management.commands.snippet_version.object_storage")
@@ -162,7 +165,7 @@ class TestYank(SimpleTestCase):
         assert "POSTHOG_JS_S3_BUCKET" in str(ctx.exception)
 
     @override_settings(POSTHOG_JS_S3_BUCKET="test-bucket")
-    @patch("posthog.management.commands.snippet_version.RemoteConfig.purge_cdn_by_tag")
+    @patch("posthog.models.remote_config.RemoteConfig.purge_cdn_by_tag")
     @patch("posthog.management.commands.snippet_version.object_storage")
     def test_yank_purges_affected_pins(self, mock_storage, mock_purge):
         existing = [

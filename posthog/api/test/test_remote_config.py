@@ -156,6 +156,44 @@ class TestRemoteConfig(APIBaseTest, QueryMatchingTest):
         )
         assert response.status_code == status.HTTP_200_OK
 
+    @patch("posthog.models.remote_config.get_js_content", return_value="[MOCKED_ARRAY_JS_CONTENT_V1]")
+    def test_array_js_etag_changes_when_config_changes(self, mock_get_array_js_content):
+        response1 = self.client.get(f"/array/{self.team.api_token}/array.js")
+        etag1 = response1.headers["ETag"]
+
+        # Change a team setting to force a different config hash
+        from posthog.models.remote_config import RemoteConfig
+
+        self.team.capture_dead_clicks = True
+        self.team.save()
+        remote_config = RemoteConfig.objects.get(team=self.team)
+        remote_config.sync(force=True)
+        RemoteConfig.get_hypercache().clear_cache(self.team.api_token)
+
+        response2 = self.client.get(f"/array/{self.team.api_token}/array.js")
+        etag2 = response2.headers["ETag"]
+
+        assert etag1 != etag2
+
+        # Old ETag should no longer produce a 304
+        response3 = self.client.get(
+            f"/array/{self.team.api_token}/array.js",
+            HTTP_IF_NONE_MATCH=etag1,
+        )
+        assert response3.status_code == status.HTTP_200_OK
+
+    @patch("posthog.models.remote_config.get_js_content", return_value="[MOCKED_ARRAY_JS_CONTENT]")
+    def test_array_js_304_includes_cache_control(self, mock_get_array_js_content):
+        response = self.client.get(f"/array/{self.team.api_token}/array.js")
+        etag = response.headers["ETag"]
+
+        response = self.client.get(
+            f"/array/{self.team.api_token}/array.js",
+            HTTP_IF_NONE_MATCH=etag,
+        )
+        assert response.status_code == status.HTTP_304_NOT_MODIFIED
+        assert response.headers["Cache-Control"] == "public, max-age=3600, stale-while-revalidate=86400"
+
     @patch("posthog.models.remote_config.get_js_content", return_value="[MOCKED_ARRAY_JS_CONTENT]")
     def test_valid_array_uses_config_js_cache(self, mock_get_array_js_content):
         with self.assertNumQueries(FuzzyInt(CONFIG_REFRESH_QUERY_COUNT, CONFIG_REFRESH_QUERY_COUNT + 1)):

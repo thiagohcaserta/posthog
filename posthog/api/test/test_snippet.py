@@ -54,6 +54,12 @@ class TestSnippetResolveAPI(APIBaseTest):
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
     @override_settings(POSTHOG_JS_S3_BUCKET="test-bucket")
+    def test_resolve_with_minor_pin(self):
+        response = self.client.get(f"/api/projects/{self.team.id}/snippet/resolve/?pin=1.358")
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["resolved"] == "1.358.0"
+
+    @override_settings(POSTHOG_JS_S3_BUCKET="test-bucket")
     def test_resolve_with_major_pin(self):
         response = self.client.get(f"/api/projects/{self.team.id}/snippet/resolve/?pin=1")
         assert response.status_code == status.HTTP_200_OK
@@ -81,6 +87,8 @@ class TestSnippetVersionAPI(APIBaseTest):
 
     @override_settings(POSTHOG_JS_S3_BUCKET="test-bucket")
     def test_patch_version_updates_pin(self):
+        from posthog.models.team.snippet_config import TeamSnippetConfig
+
         response = self.client.patch(
             f"/api/projects/{self.team.id}/snippet/version/",
             {"snippet_version_pin": "1.358.0"},
@@ -90,6 +98,9 @@ class TestSnippetVersionAPI(APIBaseTest):
         data = response.json()
         assert data["snippet_version_pin"] == "1.358.0"
         assert data["resolved_version"] == "1.358.0"
+
+        db_config = TeamSnippetConfig.objects.get(team=self.team)
+        assert db_config.snippet_version_pin == "1.358.0"
 
     @override_settings(POSTHOG_JS_S3_BUCKET="test-bucket")
     def test_patch_empty_string_clears_pin(self):
@@ -130,3 +141,9 @@ class TestSnippetVersionAPI(APIBaseTest):
             content_type="application/json",
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    @override_settings(POSTHOG_JS_S3_BUCKET="test-bucket")
+    def test_unauthenticated_access_rejected(self):
+        self.client.logout()
+        response = self.client.get(f"/api/projects/{self.team.id}/snippet/version/")
+        assert response.status_code in (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN)
