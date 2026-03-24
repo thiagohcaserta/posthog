@@ -46,9 +46,7 @@ def _ok_response(data: dict) -> MagicMock:
 
 class TestGatewayClientExecute:
     def test_sends_structured_json(self, mock_session: MagicMock):
-        mock_session.post.return_value = _ok_response(
-            {"data": [["row1"], ["row2"]], "column_types": []}
-        )
+        mock_session.post.return_value = _ok_response({"data": [["row1"], ["row2"]], "column_types": []})
 
         client = _make_client(mock_session)
         result = client.execute(
@@ -79,10 +77,12 @@ class TestGatewayClientExecute:
         assert client.session.headers["Content-Type"] == "application/json"
 
     def test_handles_with_column_types(self, mock_session: MagicMock):
-        mock_session.post.return_value = _ok_response({
-            "data": [["row1"]],
-            "column_types": [["name", "String"]],
-        })
+        mock_session.post.return_value = _ok_response(
+            {
+                "data": [["row1"]],
+                "column_types": [["name", "String"]],
+            }
+        )
 
         client = _make_client(mock_session)
         result = client.execute("SELECT name FROM events", with_column_types=True)
