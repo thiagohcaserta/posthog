@@ -142,13 +142,15 @@ pub async fn handle_query(
     // Forward to ClickHouse via HTTP POST
     let response = execute_clickhouse_query(
         &state.http_client,
-        host,
-        &req.sql,
-        &req.params,
-        &settings,
-        &log_comment,
-        max_execution_time,
-        &req.query_id,
+        &ClickHouseQueryParams {
+            host,
+            sql: &req.sql,
+            params: &req.params,
+            settings: &settings,
+            log_comment: &log_comment,
+            max_execution_time,
+            query_id: &req.query_id,
+        },
     )
     .await;
 
@@ -201,21 +203,27 @@ struct ClickHouseResponse {
     bytes_read: u64,
 }
 
+struct ClickHouseQueryParams<'a> {
+    host: &'a str,
+    sql: &'a str,
+    params: &'a Option<serde_json::Value>,
+    settings: &'a serde_json::Value,
+    log_comment: &'a str,
+    max_execution_time: u32,
+    query_id: &'a Option<String>,
+}
+
 async fn execute_clickhouse_query(
     client: &reqwest::Client,
-    host: &str,
-    sql: &str,
-    params: &Option<serde_json::Value>,
-    settings: &serde_json::Value,
-    log_comment: &str,
-    max_execution_time: u32,
-    query_id: &Option<String>,
+    params: &ClickHouseQueryParams<'_>,
 ) -> Result<ClickHouseResponse, GatewayError> {
-    let url = format!("{host}/");
+    let url = format!("{}/", params.host);
+    let sql = params.sql;
+    let max_execution_time = params.max_execution_time;
 
     // Build query parameters for the ClickHouse HTTP interface
     let mut query_params: Vec<(String, String)> = vec![
-        ("log_comment".to_string(), log_comment.to_string()),
+        ("log_comment".to_string(), params.log_comment.to_string()),
         (
             "max_execution_time".to_string(),
             max_execution_time.to_string(),
@@ -227,12 +235,12 @@ async fn execute_clickhouse_query(
     ];
 
     // Forward caller-supplied query_id for distributed tracing and query cancellation
-    if let Some(qid) = query_id {
+    if let Some(qid) = params.query_id {
         query_params.push(("query_id".to_string(), qid.clone()));
     }
 
     // Merge caller settings into query params
-    if let Some(obj) = settings.as_object() {
+    if let Some(obj) = params.settings.as_object() {
         for (k, v) in obj {
             if k == "max_execution_time" {
                 continue; // already set above at the ceiling
@@ -246,7 +254,7 @@ async fn execute_clickhouse_query(
     }
 
     // Add parameterized query params (param_X for ClickHouse)
-    if let Some(p) = params {
+    if let Some(p) = params.params {
         if let Some(obj) = p.as_object() {
             for (k, v) in obj {
                 let val = match v {

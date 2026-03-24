@@ -1,8 +1,8 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
-from unittest.mock import MagicMock, patch
 
 import pytest
+from unittest.mock import MagicMock, patch
 
 from posthog.clickhouse.client.connection import ProxyClient, get_client_from_pool, get_http_client
 
