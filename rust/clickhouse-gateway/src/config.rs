@@ -45,6 +45,11 @@ pub struct Config {
     #[envconfig(from = "GATEWAY_ENDPOINTS_MAX_EXECUTION_TIME", default = "120")]
     pub endpoints_max_execution_time: u32,
 
+    // Service token for authenticating callers. Requests must send
+    // `Authorization: Bearer <token>`. Empty = auth disabled (dev only).
+    #[envconfig(from = "GATEWAY_SERVICE_TOKEN", default = "")]
+    pub service_token: String,
+
     // Redis URL for query result caching (optional — cache is disabled when unset)
     #[envconfig(from = "GATEWAY_REDIS_URL")]
     pub redis_url: Option<String>,

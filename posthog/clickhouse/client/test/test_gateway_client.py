@@ -1,8 +1,9 @@
 import pytest
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, PropertyMock, patch
 
 from posthog.clickhouse.client.gateway_client import (
     GatewayClient,
+    RoutedGatewayClient,
     _clean_settings,
     _extract_query_tags,
     reset_gateway_client,
@@ -34,12 +35,20 @@ def _make_client(mock_session: MagicMock) -> GatewayClient:
     return client
 
 
+def _ok_response(data: dict) -> MagicMock:
+    """Create a mock response that passes _check_response."""
+    response = MagicMock()
+    response.ok = True
+    response.status_code = 200
+    response.json.return_value = data
+    return response
+
+
 class TestGatewayClientExecute:
     def test_sends_structured_json(self, mock_session: MagicMock):
-        response = MagicMock()
-        response.json.return_value = {"data": [["row1"], ["row2"]], "column_types": []}
-        response.raise_for_status = MagicMock()
-        mock_session.post.return_value = response
+        mock_session.post.return_value = _ok_response(
+            {"data": [["row1"], ["row2"]], "column_types": []}
+        )
 
         client = _make_client(mock_session)
         result = client.execute(
@@ -70,13 +79,10 @@ class TestGatewayClientExecute:
         assert client.session.headers["Content-Type"] == "application/json"
 
     def test_handles_with_column_types(self, mock_session: MagicMock):
-        response = MagicMock()
-        response.json.return_value = {
+        mock_session.post.return_value = _ok_response({
             "data": [["row1"]],
             "column_types": [["name", "String"]],
-        }
-        response.raise_for_status = MagicMock()
-        mock_session.post.return_value = response
+        })
 
         client = _make_client(mock_session)
         result = client.execute("SELECT name FROM events", with_column_types=True)
@@ -88,10 +94,7 @@ class TestGatewayClientExecute:
         assert col_types == [["name", "String"]]
 
     def test_returns_written_rows_for_inserts(self, mock_session: MagicMock):
-        response = MagicMock()
-        response.json.return_value = {"data": [], "written_rows": 42}
-        response.raise_for_status = MagicMock()
-        mock_session.post.return_value = response
+        mock_session.post.return_value = _ok_response({"data": [], "written_rows": 42})
 
         client = _make_client(mock_session)
         result = client.execute("INSERT INTO events SELECT ...")
@@ -100,18 +103,18 @@ class TestGatewayClientExecute:
 
     def test_raises_on_http_error(self, mock_session: MagicMock):
         response = MagicMock()
-        response.raise_for_status.side_effect = Exception("502 Bad Gateway")
+        response.ok = False
+        response.status_code = 502
+        response.text = "Bad Gateway"
+        response.json.return_value = {"error": "ClickHouse returned 502", "error_type": "clickhouse_error"}
         mock_session.post.return_value = response
 
         client = _make_client(mock_session)
-        with pytest.raises(Exception, match="502 Bad Gateway"):
+        with pytest.raises(Exception, match="clickhouse_error"):
             client.execute("SELECT 1")
 
     def test_passes_query_id(self, mock_session: MagicMock):
-        response = MagicMock()
-        response.json.return_value = {"data": []}
-        response.raise_for_status = MagicMock()
-        mock_session.post.return_value = response
+        mock_session.post.return_value = _ok_response({"data": []})
 
         client = _make_client(mock_session)
         client.execute("SELECT 1", query_id="abc-123")
@@ -129,10 +132,7 @@ class TestGatewayClientExecute:
             assert c is client
 
     def test_none_settings_passthrough(self, mock_session: MagicMock):
-        response = MagicMock()
-        response.json.return_value = {"data": []}
-        response.raise_for_status = MagicMock()
-        mock_session.post.return_value = response
+        mock_session.post.return_value = _ok_response({"data": []})
 
         client = _make_client(mock_session)
         client.execute("SELECT 1", settings=None)
@@ -140,6 +140,11 @@ class TestGatewayClientExecute:
         payload = mock_session.post.call_args[1]["json"]
         assert payload["settings"] is None
         assert payload["query_tags"] is None
+
+    def test_external_tables_raises(self, mock_session: MagicMock):
+        client = _make_client(mock_session)
+        with pytest.raises(NotImplementedError, match="external_tables"):
+            client.execute("SELECT 1", external_tables=[{"name": "t"}])
 
 
 class TestExtractQueryTags:

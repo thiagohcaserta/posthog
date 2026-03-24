@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use axum::extract::DefaultBodyLimit;
 use axum::routing::{get, post};
 use axum::Router;
 use envconfig::Envconfig;
@@ -8,6 +9,7 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Layer};
 
+use clickhouse_gateway::auth::require_bearer_token;
 use clickhouse_gateway::config::Config;
 use clickhouse_gateway::query::handle_query;
 use clickhouse_gateway::state::AppState;
@@ -49,13 +51,25 @@ async fn main() {
         "starting clickhouse-gateway"
     );
 
-    let state = AppState::new(config);
+    let state = AppState::new(config.clone());
+
+    // Auth middleware — applied only to /query, not health/ready probes
+    let service_token = config.service_token.clone();
 
     // Main API router
     let app = Router::new()
-        .route("/query", post(handle_query))
+        .route(
+            "/query",
+            post(handle_query).layer(axum::middleware::from_fn(move |req, next| {
+                let token = service_token.clone();
+                async move { require_bearer_token(req, next, &token).await }
+            })),
+        )
         .route("/_health", get(health_handler))
         .route("/_ready", get(readiness_handler))
+        // Limit request body to 512 KB to prevent multi-MB SQL strings from
+        // consuming excessive memory during hashing, EXPLAIN, and forwarding.
+        .layer(DefaultBodyLimit::max(512_000))
         .with_state(state.clone());
 
     // Metrics router (separate port)
@@ -91,12 +105,20 @@ async fn main() {
             .expect("metrics server failed");
     });
 
-    // Serve main API
-    axum::serve(listener, app).await.expect("server failed");
-
-    match guard.wait().await {
-        Ok(()) => tracing::info!("All lifecycle components completed cleanly"),
-        Err(e) => tracing::warn!("Lifecycle monitor reported: {e}"),
+    // Serve main API — use tokio::select! so the lifecycle shutdown signal
+    // can interrupt the server (axum::serve blocks forever otherwise).
+    tokio::select! {
+        result = axum::serve(listener, app) => {
+            if let Err(e) = result {
+                tracing::error!(error = %e, "server failed");
+            }
+        }
+        result = guard.wait() => {
+            match result {
+                Ok(()) => tracing::info!("Lifecycle shutdown triggered, stopping server"),
+                Err(e) => tracing::warn!("Lifecycle monitor reported: {e}"),
+            }
+        }
     }
     tracing::info!("Shutdown complete");
 }

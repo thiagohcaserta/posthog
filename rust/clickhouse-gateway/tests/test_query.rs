@@ -15,11 +15,16 @@ fn sample_request() -> QueryRequest {
         settings: Some(serde_json::json!({"max_execution_time": 10})),
         query_tags: Some(serde_json::json!({"query_id": "test-123", "source": "insights"})),
         query_id: None,
+        columnar: None,
     }
 }
 
 fn make_test_router() -> WorkloadRouter {
-    WorkloadRouter::from_config(&clickhouse_gateway::config::Config {
+    WorkloadRouter::from_config(&test_config())
+}
+
+fn test_config() -> clickhouse_gateway::config::Config {
+    clickhouse_gateway::config::Config {
         host: "0.0.0.0".to_string(),
         port: 3100,
         clickhouse_online_hosts: "http://online1:8123,http://online2:8123".to_string(),
@@ -34,11 +39,12 @@ fn make_test_router() -> WorkloadRouter {
         logs_max_execution_time: 60,
         endpoints_max_concurrent: 30,
         endpoints_max_execution_time: 120,
+        service_token: String::new(),
         redis_url: None,
         explain_enabled: true,
         metrics_port: 9090,
         log_level: "info".to_string(),
-    })
+    }
 }
 
 // -- Deserialization tests --
@@ -184,40 +190,21 @@ fn test_settings_ceiling_no_max_execution_time() {
     assert!(settings.get("max_execution_time").is_none());
 }
 
-// -- Log comment tests --
+// -- Deserialization with defaults tests --
 
 #[test]
-fn test_log_comment_construction_basic() {
-    let comment = validation::build_log_comment(42, "APP", &None);
-    let parsed: serde_json::Value = serde_json::from_str(&comment).unwrap();
-    assert_eq!(parsed["team_id"], 42);
-    assert_eq!(parsed["ch_user"], "APP");
-}
+fn test_parse_query_request_minimal_payload() {
+    // Simulates what the Python GatewayClient sends today — no routing metadata
+    let json = serde_json::json!({
+        "sql": "SELECT 1",
+    });
 
-#[test]
-fn test_log_comment_construction_with_tags() {
-    let tags = Some(serde_json::json!({
-        "query_id": "test-abc",
-        "source": "insights",
-        "kind": "TrendsQuery"
-    }));
-    let comment = validation::build_log_comment(42, "API", &tags);
-    let parsed: serde_json::Value = serde_json::from_str(&comment).unwrap();
-
-    assert_eq!(parsed["team_id"], 42);
-    assert_eq!(parsed["ch_user"], "API");
-    assert_eq!(parsed["query_id"], "test-abc");
-    assert_eq!(parsed["source"], "insights");
-    assert_eq!(parsed["kind"], "TrendsQuery");
-}
-
-#[test]
-fn test_log_comment_construction_empty_tags() {
-    let tags = Some(serde_json::json!({}));
-    let comment = validation::build_log_comment(1, "BATCH_EXPORT", &tags);
-    let parsed: serde_json::Value = serde_json::from_str(&comment).unwrap();
-    assert_eq!(parsed["team_id"], 1);
-    assert_eq!(parsed["ch_user"], "BATCH_EXPORT");
+    let req: QueryRequest = serde_json::from_value(json).unwrap();
+    assert_eq!(req.sql, "SELECT 1");
+    assert_eq!(req.workload, "DEFAULT");
+    assert_eq!(req.ch_user, "unknown");
+    assert_eq!(req.team_id, 0);
+    assert!(req.read_only); // defaults to true (safe)
 }
 
 // -- Workload parsing tests --

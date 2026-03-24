@@ -1,3 +1,4 @@
+pub mod auth;
 pub mod cache;
 pub mod circuit_breaker;
 pub mod circuit_breaker_registry;

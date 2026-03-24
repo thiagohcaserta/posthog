@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::RwLock;
 use std::time::{Duration, Instant};
 
@@ -73,6 +73,9 @@ pub struct CircuitBreaker {
     last_failure_time: RwLock<Option<Instant>>,
     /// Timestamp when the current counting window started.
     window_start: RwLock<Instant>,
+    /// Guard that allows exactly one probe request through in HalfOpen state.
+    /// Set to `true` when a probe is in-flight; cleared on success/failure.
+    half_open_probe_active: AtomicBool,
     config: CircuitBreakerConfig,
 }
 
@@ -84,6 +87,7 @@ impl CircuitBreaker {
             success_count: AtomicU64::new(0),
             last_failure_time: RwLock::new(None),
             window_start: RwLock::new(Instant::now()),
+            half_open_probe_active: AtomicBool::new(false),
             config,
         }
     }
@@ -110,8 +114,19 @@ impl CircuitBreaker {
             CircuitState::Open => {
                 // Check whether cooldown has elapsed
                 if self.cooldown_elapsed() {
-                    self.transition_to(CircuitState::HalfOpen);
-                    Ok(())
+                    // Try to claim the single probe slot
+                    if self
+                        .half_open_probe_active
+                        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                        .is_ok()
+                    {
+                        self.transition_to(CircuitState::HalfOpen);
+                        Ok(())
+                    } else {
+                        // Another request already claimed the probe
+                        let workload = &self.config.workload_name;
+                        Err(GatewayError::CircuitBreakerOpen(workload.clone()))
+                    }
                 } else {
                     let workload = &self.config.workload_name;
                     warn!(
@@ -127,8 +142,15 @@ impl CircuitBreaker {
                 }
             }
             CircuitState::HalfOpen => {
-                // Allow the probe request through
-                Ok(())
+                // Only the single probe request is allowed; others are rejected
+                if self.half_open_probe_active.load(Ordering::Acquire) {
+                    let workload = &self.config.workload_name;
+                    Err(GatewayError::CircuitBreakerOpen(workload.clone()))
+                } else {
+                    // Shouldn't happen — HalfOpen without active probe means
+                    // the probe completed but state hasn't transitioned yet.
+                    Ok(())
+                }
             }
         }
     }
@@ -144,6 +166,7 @@ impl CircuitBreaker {
                 workload = %self.config.workload_name,
                 "circuit breaker probe succeeded, closing circuit"
             );
+            self.half_open_probe_active.store(false, Ordering::Release);
             self.transition_to(CircuitState::Closed);
             self.reset_counters();
         }
@@ -173,6 +196,7 @@ impl CircuitBreaker {
                     workload = %self.config.workload_name,
                     "circuit breaker probe failed, reopening circuit"
                 );
+                self.half_open_probe_active.store(false, Ordering::Release);
                 self.transition_to(CircuitState::Open);
             }
             CircuitState::Closed => {

@@ -16,18 +16,45 @@ use crate::validation;
 pub struct QueryRequest {
     pub sql: String,
     pub params: Option<serde_json::Value>,
-    /// ONLINE, OFFLINE, LOGS, ENDPOINTS, or DEFAULT
+    /// ONLINE, OFFLINE, LOGS, ENDPOINTS, or DEFAULT.
+    /// Defaults to "DEFAULT" when the caller (e.g. the Python GatewayClient)
+    /// does not yet send routing metadata.
+    #[serde(default = "default_workload")]
     pub workload: String,
     /// Caller identity: APP, API, BATCH_EXPORT, etc.
+    #[serde(default = "default_ch_user")]
     pub ch_user: String,
+    #[serde(default)]
     pub team_id: u64,
+    #[serde(default)]
     pub org_id: Option<u64>,
+    /// Defaults to `true` — safest assumption when the caller doesn't specify.
+    #[serde(default = "default_read_only")]
     pub read_only: bool,
+    #[serde(default)]
     pub priority: Option<String>,
+    #[serde(default)]
     pub cache_ttl_seconds: Option<u64>,
+    #[serde(default)]
     pub settings: Option<serde_json::Value>,
+    #[serde(default)]
     pub query_tags: Option<serde_json::Value>,
+    #[serde(default)]
     pub query_id: Option<String>,
+    #[serde(default)]
+    pub columnar: Option<bool>,
+}
+
+fn default_workload() -> String {
+    "DEFAULT".to_string()
+}
+
+fn default_ch_user() -> String {
+    "unknown".to_string()
+}
+
+fn default_read_only() -> bool {
+    true
 }
 
 #[derive(Serialize, Debug)]
@@ -95,11 +122,12 @@ pub async fn handle_query(
         None
     };
 
-    // Enforce settings ceiling
-    let mut settings = req
-        .settings
-        .clone()
-        .unwrap_or_else(|| serde_json::json!({}));
+    // Filter settings through allowlist, then enforce ceiling
+    let mut settings = validation::filter_settings(
+        &req.settings
+            .clone()
+            .unwrap_or_else(|| serde_json::json!({})),
+    );
     validation::enforce_settings_ceiling(&mut settings, max_execution_time);
 
     // Always set max_execution_time to the config ceiling
@@ -150,6 +178,7 @@ pub async fn handle_query(
             log_comment: &log_comment,
             max_execution_time,
             query_id: &req.query_id,
+            gateway_request_id: &gateway_request_id,
         },
     )
     .await;
@@ -211,6 +240,7 @@ struct ClickHouseQueryParams<'a> {
     log_comment: &'a str,
     max_execution_time: u32,
     query_id: &'a Option<String>,
+    gateway_request_id: &'a str,
 }
 
 async fn execute_clickhouse_query(
@@ -276,10 +306,15 @@ async fn execute_clickhouse_query(
         format!("{sql} FORMAT JSON")
     };
 
+    // Per-request timeout: max_execution_time + 5s buffer for network overhead.
+    // The client-level timeout (605s) remains as a safety backstop.
+    let request_timeout = std::time::Duration::from_secs(max_execution_time as u64 + 5);
+
     let resp = client
         .post(&url)
         .query(&query_params)
         .header("Content-Type", "text/plain")
+        .timeout(request_timeout)
         .body(body)
         .send()
         .await
@@ -299,14 +334,17 @@ async fn execute_clickhouse_query(
         .map_err(|e| GatewayError::ClickHouseError(format!("failed to read response body: {e}")))?;
 
     if !status.is_success() {
+        // Log the full ClickHouse error for debugging, but return a sanitized
+        // message to the caller to avoid leaking schema, hostnames, or credentials.
         warn!(
             status = %status,
+            gateway_request_id = %params.gateway_request_id,
             body_prefix = &body[..body.len().min(500)],
             "clickhouse returned error"
         );
         return Err(GatewayError::ClickHouseError(format!(
-            "ClickHouse returned {status}: {body}",
-            body = &body[..body.len().min(500)]
+            "ClickHouse returned {status} (gateway_request_id={rid})",
+            rid = params.gateway_request_id,
         )));
     }
 

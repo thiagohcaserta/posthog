@@ -58,31 +58,45 @@ struct ExplainIndex {
 /// Scheduler provides query cost estimation. For ONLINE workloads it can run
 /// EXPLAIN PLAN on ClickHouse to get selectivity data. For other workloads
 /// (and as a fallback) it uses a SQL-pattern heuristic.
+/// Timeout for EXPLAIN queries — much shorter than the main query timeout.
+const EXPLAIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 pub struct Scheduler {
     online_explain_enabled: bool,
+    /// Dedicated HTTP client for EXPLAIN with a short timeout, separate from
+    /// the main query client so a slow EXPLAIN can't exhaust query connections.
+    explain_client: reqwest::Client,
 }
 
 impl Scheduler {
     pub fn new(config: &Config) -> Self {
+        let explain_client = reqwest::Client::builder()
+            .timeout(EXPLAIN_TIMEOUT)
+            .pool_max_idle_per_host(2)
+            .build()
+            .expect("failed to build EXPLAIN HTTP client");
+
         Self {
             online_explain_enabled: config.explain_enabled,
+            explain_client,
         }
     }
 
     /// Estimate the cost of a query before execution.
     ///
     /// For ONLINE workloads with EXPLAIN enabled, runs `EXPLAIN PLAN` against
-    /// the target ClickHouse host. For all other workloads, or on any EXPLAIN
-    /// error, falls back to a heuristic based on SQL structure.
+    /// the target ClickHouse host using a dedicated client with a 5s timeout.
+    /// For all other workloads, or on any EXPLAIN error, falls back to a
+    /// heuristic based on SQL structure.
     pub async fn estimate_cost(
         &self,
-        client: &reqwest::Client,
+        _client: &reqwest::Client,
         host: &str,
         sql: &str,
         workload: &str,
     ) -> QueryCost {
         if workload == "ONLINE" && self.online_explain_enabled {
-            self.explain_cost(client, host, sql).await
+            self.explain_cost(host, sql).await
         } else {
             self.heuristic_cost(sql)
         }
@@ -90,11 +104,15 @@ impl Scheduler {
 
     /// Run `EXPLAIN PLAN indexes=1, json=1` on ClickHouse and parse the result
     /// to estimate query cost from granule selectivity.
-    async fn explain_cost(&self, client: &reqwest::Client, host: &str, sql: &str) -> QueryCost {
+    ///
+    /// Uses a dedicated HTTP client with a 5s timeout so a slow EXPLAIN never
+    /// blocks the main query path or exhausts its connection pool.
+    async fn explain_cost(&self, host: &str, sql: &str) -> QueryCost {
         let explain_sql = format!("EXPLAIN PLAN indexes=1, json=1 {sql}");
         let url = format!("{host}/");
 
-        let resp = match client
+        let resp = match self
+            .explain_client
             .post(&url)
             .header("Content-Type", "text/plain")
             .body(explain_sql)
@@ -259,6 +277,10 @@ mod tests {
     fn make_scheduler() -> Scheduler {
         Scheduler {
             online_explain_enabled: true,
+            explain_client: reqwest::Client::builder()
+                .timeout(EXPLAIN_TIMEOUT)
+                .build()
+                .unwrap(),
         }
     }
 

@@ -17,6 +17,7 @@ fn make_config(explain_enabled: bool) -> Config {
         logs_max_execution_time: 60,
         endpoints_max_concurrent: 30,
         endpoints_max_execution_time: 120,
+        service_token: String::new(),
         redis_url: None,
         explain_enabled,
         metrics_port: 9090,

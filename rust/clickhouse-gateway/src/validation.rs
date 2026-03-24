@@ -1,26 +1,94 @@
+use crate::cache;
 use crate::error::GatewayError;
 use crate::query::QueryRequest;
 
-/// Patterns that indicate a write operation in SQL.
-const WRITE_PATTERNS: &[&str] = &[
-    "INSERT", "CREATE", "DROP", "ALTER", "TRUNCATE", "RENAME", "ATTACH", "DETACH", "OPTIMIZE",
-    "KILL",
-];
+/// Strip leading SQL block comments (`/* ... */`) and line comments (`-- ...`)
+/// so that the actual SQL keyword is at the start. This prevents bypass via
+/// `/* comment */ INSERT INTO ...`.
+fn strip_leading_comments(sql: &str) -> &str {
+    let mut s = sql.trim_start();
+    loop {
+        if s.starts_with("/*") {
+            match s.find("*/") {
+                Some(end) => {
+                    s = s[end + 2..].trim_start();
+                }
+                None => break, // unterminated — let CH reject it
+            }
+        } else if s.starts_with("--") {
+            match s.find('\n') {
+                Some(nl) => {
+                    s = s[nl + 1..].trim_start();
+                }
+                None => break, // entire string is a comment
+            }
+        } else {
+            break;
+        }
+    }
+    s
+}
 
 /// Validates that a query marked as read_only does not contain write operations.
+///
+/// Strips leading SQL comments before checking, and delegates to the shared
+/// `cache::is_write_query()` detector to avoid duplicate pattern lists.
 pub fn validate_readonly(req: &QueryRequest) -> Result<(), GatewayError> {
     if !req.read_only {
         return Ok(());
     }
 
-    let sql_upper = req.sql.trim().to_uppercase();
-    for pattern in WRITE_PATTERNS {
-        if sql_upper.starts_with(pattern) {
-            return Err(GatewayError::WriteNotAllowed);
-        }
+    let stripped = strip_leading_comments(&req.sql);
+    if cache::is_write_query(stripped) {
+        return Err(GatewayError::WriteNotAllowed);
     }
 
     Ok(())
+}
+
+/// Settings keys that callers are allowed to forward to ClickHouse.
+/// Everything not on this list is silently dropped to prevent injection
+/// of dangerous params like `user`, `password`, `readonly`, `session_id`.
+const ALLOWED_SETTINGS: &[&str] = &[
+    "max_execution_time",
+    "max_memory_usage",
+    "max_rows_to_read",
+    "max_bytes_to_read",
+    "max_result_rows",
+    "max_result_bytes",
+    "max_threads",
+    "max_block_size",
+    "output_format_json_quote_64bit_integers",
+    "date_time_output_format",
+    "use_query_cache",
+    "query_cache_ttl",
+    "extremes",
+    "max_ast_elements",
+    "max_expanded_ast_elements",
+    "max_query_size",
+    "timeout_before_checking_execution_speed",
+    "join_use_nulls",
+    "transform_null_in",
+    "allow_experimental_analyzer",
+];
+
+/// Filter caller-supplied settings to the allowlist. Returns a new object
+/// containing only permitted keys. Unknown keys are logged and dropped.
+pub fn filter_settings(settings: &serde_json::Value) -> serde_json::Value {
+    let obj = match settings.as_object() {
+        Some(o) => o,
+        None => return serde_json::json!({}),
+    };
+
+    let mut filtered = serde_json::Map::new();
+    for (k, v) in obj {
+        if ALLOWED_SETTINGS.contains(&k.as_str()) {
+            filtered.insert(k.clone(), v.clone());
+        } else {
+            tracing::warn!(key = %k, "dropping disallowed settings key");
+        }
+    }
+    serde_json::Value::Object(filtered)
 }
 
 /// Enforces the max_execution_time ceiling from server config.
@@ -38,30 +106,6 @@ pub fn enforce_settings_ceiling(settings: &mut serde_json::Value, config_max_exe
             }
         }
     }
-}
-
-/// Constructs a ClickHouse `log_comment` JSON string from query_tags and request metadata.
-pub fn build_log_comment(
-    team_id: u64,
-    ch_user: &str,
-    query_tags: &Option<serde_json::Value>,
-) -> String {
-    let mut comment = serde_json::json!({
-        "team_id": team_id,
-        "ch_user": ch_user,
-    });
-
-    if let Some(tags) = query_tags {
-        if let Some(tags_obj) = tags.as_object() {
-            if let Some(comment_obj) = comment.as_object_mut() {
-                for (k, v) in tags_obj {
-                    comment_obj.insert(k.clone(), v.clone());
-                }
-            }
-        }
-    }
-
-    comment.to_string()
 }
 
 #[cfg(test)]
@@ -83,6 +127,7 @@ mod tests {
             settings: None,
             query_tags: None,
             query_id: None,
+            columnar: None,
         };
         assert!(validate_readonly(&req).is_ok());
     }
@@ -102,6 +147,7 @@ mod tests {
             settings: None,
             query_tags: None,
             query_id: None,
+            columnar: None,
         };
         assert!(validate_readonly(&req).is_err());
     }
@@ -121,6 +167,7 @@ mod tests {
             settings: None,
             query_tags: None,
             query_id: None,
+            columnar: None,
         };
         assert!(validate_readonly(&req).is_ok());
     }
@@ -140,8 +187,119 @@ mod tests {
             settings: None,
             query_tags: None,
             query_id: None,
+            columnar: None,
         };
         assert!(validate_readonly(&req).is_err());
+    }
+
+    #[test]
+    fn test_validate_readonly_rejects_insert_with_block_comment() {
+        let req = QueryRequest {
+            sql: "/* my comment */ INSERT INTO events VALUES (1, 2, 3)".to_string(),
+            params: None,
+            workload: "ONLINE".to_string(),
+            ch_user: "APP".to_string(),
+            team_id: 1,
+            org_id: None,
+            read_only: true,
+            priority: None,
+            cache_ttl_seconds: None,
+            settings: None,
+            query_tags: None,
+            query_id: None,
+            columnar: None,
+        };
+        assert!(validate_readonly(&req).is_err());
+    }
+
+    #[test]
+    fn test_validate_readonly_rejects_insert_with_line_comment() {
+        let req = QueryRequest {
+            sql: "-- comment\nINSERT INTO events VALUES (1, 2, 3)".to_string(),
+            params: None,
+            workload: "ONLINE".to_string(),
+            ch_user: "APP".to_string(),
+            team_id: 1,
+            org_id: None,
+            read_only: true,
+            priority: None,
+            cache_ttl_seconds: None,
+            settings: None,
+            query_tags: None,
+            query_id: None,
+            columnar: None,
+        };
+        assert!(validate_readonly(&req).is_err());
+    }
+
+    #[test]
+    fn test_validate_readonly_rejects_nested_comments() {
+        let req = QueryRequest {
+            sql: "/* a */ /* b */ DROP TABLE events".to_string(),
+            params: None,
+            workload: "ONLINE".to_string(),
+            ch_user: "APP".to_string(),
+            team_id: 1,
+            org_id: None,
+            read_only: true,
+            priority: None,
+            cache_ttl_seconds: None,
+            settings: None,
+            query_tags: None,
+            query_id: None,
+            columnar: None,
+        };
+        assert!(validate_readonly(&req).is_err());
+    }
+
+    #[test]
+    fn test_strip_leading_comments() {
+        assert_eq!(strip_leading_comments("SELECT 1"), "SELECT 1");
+        assert_eq!(strip_leading_comments("/* comment */ SELECT 1"), "SELECT 1");
+        assert_eq!(strip_leading_comments("-- comment\nSELECT 1"), "SELECT 1");
+        assert_eq!(
+            strip_leading_comments("/* a */ /* b */ SELECT 1"),
+            "SELECT 1"
+        );
+        assert_eq!(
+            strip_leading_comments("  /* padded */  SELECT 1"),
+            "SELECT 1"
+        );
+    }
+
+    #[test]
+    fn test_filter_settings_allows_safe_keys() {
+        let settings = serde_json::json!({
+            "max_execution_time": 30,
+            "max_threads": 4,
+        });
+        let filtered = filter_settings(&settings);
+        assert_eq!(filtered["max_execution_time"], 30);
+        assert_eq!(filtered["max_threads"], 4);
+    }
+
+    #[test]
+    fn test_filter_settings_drops_dangerous_keys() {
+        let settings = serde_json::json!({
+            "max_execution_time": 30,
+            "user": "default",
+            "password": "secret",
+            "readonly": 0,
+            "session_id": "hijack",
+        });
+        let filtered = filter_settings(&settings);
+        assert_eq!(filtered["max_execution_time"], 30);
+        assert!(filtered.get("user").is_none());
+        assert!(filtered.get("password").is_none());
+        assert!(filtered.get("readonly").is_none());
+        assert!(filtered.get("session_id").is_none());
+    }
+
+    #[test]
+    fn test_filter_settings_non_object_returns_empty() {
+        let settings = serde_json::json!("not an object");
+        let filtered = filter_settings(&settings);
+        assert_eq!(filtered, serde_json::json!({}));
     }
 
     #[test]
@@ -160,27 +318,5 @@ mod tests {
         });
         enforce_settings_ceiling(&mut settings, 30);
         assert_eq!(settings["max_execution_time"], 10);
-    }
-
-    #[test]
-    fn test_build_log_comment_without_tags() {
-        let comment = build_log_comment(42, "APP", &None);
-        let parsed: serde_json::Value = serde_json::from_str(&comment).unwrap();
-        assert_eq!(parsed["team_id"], 42);
-        assert_eq!(parsed["ch_user"], "APP");
-    }
-
-    #[test]
-    fn test_build_log_comment_with_tags() {
-        let tags = Some(serde_json::json!({
-            "query_id": "abc-123",
-            "source": "insights"
-        }));
-        let comment = build_log_comment(42, "APP", &tags);
-        let parsed: serde_json::Value = serde_json::from_str(&comment).unwrap();
-        assert_eq!(parsed["team_id"], 42);
-        assert_eq!(parsed["ch_user"], "APP");
-        assert_eq!(parsed["query_id"], "abc-123");
-        assert_eq!(parsed["source"], "insights");
     }
 }
