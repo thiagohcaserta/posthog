@@ -9,6 +9,7 @@ import posthog.models.snippet_versioning as sv
 from posthog.models.snippet_versioning import (
     REDIS_JS_KEY_PREFIX,
     REDIS_POINTER_MAP_KEY,
+    VersionEntry,
     changed_pointers,
     compute_version_manifest,
     get_js_content,
@@ -34,7 +35,7 @@ class TestComputeVersionManifest(SimpleTestCase):
         assert result == {"versions": [], "pointers": {}}
 
     def test_single_version(self):
-        entries = [{"version": "1.358.0", "timestamp": "2025-01-15T00:00:00Z"}]
+        entries: list[VersionEntry] = [{"version": "1.358.0", "timestamp": "2025-01-15T00:00:00Z"}]
         result = compute_version_manifest(entries)
         assert result == {
             "versions": ["1.358.0"],
@@ -42,7 +43,7 @@ class TestComputeVersionManifest(SimpleTestCase):
         }
 
     def test_multiple_versions_picks_highest(self):
-        entries = [
+        entries: list[VersionEntry] = [
             {"version": "1.358.0", "timestamp": "2025-01-15T00:00:00Z"},
             {"version": "1.358.3", "timestamp": "2025-01-16T00:00:00Z"},
             {"version": "1.359.0", "timestamp": "2025-01-20T00:00:00Z"},
@@ -52,7 +53,7 @@ class TestComputeVersionManifest(SimpleTestCase):
         assert result["pointers"] == {"1": "1.359.0", "1.358": "1.358.3", "1.359": "1.359.0"}
 
     def test_yanked_versions_excluded(self):
-        entries = [
+        entries: list[VersionEntry] = [
             {"version": "1.358.0", "timestamp": "2025-01-15T00:00:00Z"},
             {"version": "1.359.0", "timestamp": "2025-01-20T00:00:00Z", "yanked": True},
         ]
@@ -63,13 +64,13 @@ class TestComputeVersionManifest(SimpleTestCase):
         }
 
     def test_all_yanked_returns_empty(self):
-        entries = [
+        entries: list[VersionEntry] = [
             {"version": "1.358.0", "timestamp": "2025-01-15T00:00:00Z", "yanked": True},
         ]
         assert compute_version_manifest(entries) == {"versions": [], "pointers": {}}
 
     def test_order_independent(self):
-        entries = [
+        entries: list[VersionEntry] = [
             {"version": "1.359.0", "timestamp": "2025-01-20T00:00:00Z"},
             {"version": "1.358.0", "timestamp": "2025-01-15T00:00:00Z"},
         ]
@@ -77,7 +78,7 @@ class TestComputeVersionManifest(SimpleTestCase):
         assert result["pointers"]["1"] == "1.359.0"
 
     def test_yanked_false_not_excluded(self):
-        entries = [
+        entries: list[VersionEntry] = [
             {"version": "1.358.0", "timestamp": "2025-01-15T00:00:00Z", "yanked": False},
         ]
         result = compute_version_manifest(entries)
@@ -87,7 +88,7 @@ class TestComputeVersionManifest(SimpleTestCase):
         }
 
     def test_prerelease_versions_included_but_not_in_pointers(self):
-        entries = [
+        entries: list[VersionEntry] = [
             {"version": "1.358.0", "timestamp": "2025-01-15T00:00:00Z"},
             {"version": "1.359.0-beta.1", "timestamp": "2025-01-20T00:00:00Z"},
         ]
@@ -96,7 +97,7 @@ class TestComputeVersionManifest(SimpleTestCase):
         assert result["pointers"]["1"] == "1.358.0"
 
     def test_prerelease_does_not_override_stable_pointer(self):
-        entries = [
+        entries: list[VersionEntry] = [
             {"version": "1.360.0", "timestamp": "2025-01-15T00:00:00Z"},
             {"version": "1.361.0-dev", "timestamp": "2025-01-20T00:00:00Z"},
         ]
