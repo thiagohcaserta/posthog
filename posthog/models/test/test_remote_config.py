@@ -20,7 +20,7 @@ from posthog.models.remote_config import RemoteConfig
 
 from products.surveys.backend.models import Survey
 
-CONFIG_REFRESH_QUERY_COUNT = 5
+CONFIG_REFRESH_QUERY_COUNT = 6
 
 
 @pytest.mark.usefixtures("unittest_snapshot")
@@ -262,6 +262,7 @@ class TestRemoteConfigSdkVersion(_RemoteConfigBase):
 
     @override_settings(POSTHOG_JS_S3_BUCKET="")
     def test_sdk_version_absent_when_versioning_disabled(self):
+        self.sync_remote_config()
         config = RemoteConfig.get_config_via_token(self.team.api_token)
         assert "sdkVersion" not in config
 
@@ -529,6 +530,7 @@ class TestRemoteConfigSurveys(_RemoteConfigBase):
         assert actual_surveys == expected_surveys
 
 
+@override_settings(POSTHOG_JS_S3_BUCKET="")
 class TestRemoteConfigCaching(_RemoteConfigBase):
     def setUp(self):
         super().setUp()
