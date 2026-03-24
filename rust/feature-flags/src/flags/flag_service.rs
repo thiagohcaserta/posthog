@@ -172,11 +172,16 @@ impl FlagService {
         let (data, source) = self
             .flags_hypercache_reader
             .get_with_source_or_fallback(&key, || async move {
-                // Fallback: load from PostgreSQL and convert to JSON Value
+                // Fallback: load from PostgreSQL and convert to JSON Value.
+                // PG has no dependency metadata, so place all flags in a
+                // single evaluation stage — they will be evaluated but
+                // without guaranteed dependency ordering.
                 let flags = FeatureFlagList::from_pg(pg_client, team_id).await?;
+                let evaluation_metadata =
+                    crate::flags::flag_models::EvaluationMetadata::single_stage(&flags);
                 let wrapper = crate::flags::flag_models::HypercacheFlagsWrapper {
                     flags,
-                    evaluation_metadata: Default::default(),
+                    evaluation_metadata,
                 };
                 let value = serde_json::to_value(&wrapper).map_err(|e| {
                     tracing::error!(
@@ -212,7 +217,10 @@ mod tests {
 
     use crate::{
         flags::{
-            flag_models::{FeatureFlag, FlagFilters, FlagPropertyGroup, HypercacheFlagsWrapper},
+            flag_models::{
+                EvaluationMetadata, FeatureFlag, FlagFilters, FlagPropertyGroup,
+                HypercacheFlagsWrapper,
+            },
             test_helpers::{hypercache_test_key, update_flags_in_hypercache},
         },
         properties::property_models::{OperatorType, PropertyFilter, PropertyType},
@@ -548,7 +556,7 @@ mod tests {
         // Serialize exactly like Django does for large payloads: JSON -> Pickle -> Zstd
         let wrapper = HypercacheFlagsWrapper {
             flags: large_flags.flags.clone(),
-            evaluation_metadata: Default::default(),
+            evaluation_metadata: EvaluationMetadata::single_stage(&large_flags.flags),
         };
         let json_string = serde_json::to_string(&wrapper).expect("Failed to serialize to JSON");
 

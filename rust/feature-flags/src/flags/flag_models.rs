@@ -61,6 +61,17 @@ pub struct EvaluationMetadata {
     pub transitive_deps: HashMap<i32, HashSet<i32>>,
 }
 
+impl EvaluationMetadata {
+    /// Builds metadata that places all flags in a single evaluation stage
+    /// with no dependency ordering. Used by the PG fallback path.
+    pub fn single_stage(flags: &[FeatureFlag]) -> Self {
+        Self {
+            dependency_stages: vec![flags.iter().map(|f| f.id).collect()],
+            ..Default::default()
+        }
+    }
+}
+
 /// Wrapper struct for deserializing hypercache format:
 /// `{"flags": [...], "evaluation_metadata": {...}}`
 ///

@@ -59,12 +59,19 @@ impl FeatureFlagList {
 
         tracing::debug!("Parsed {} flags for team {}", wrapper.flags.len(), team_id);
 
-        let mut evaluation_metadata = wrapper.evaluation_metadata;
+        let evaluation_metadata = wrapper.evaluation_metadata;
         if evaluation_metadata.dependency_stages.is_empty() && !wrapper.flags.is_empty() {
-            // PG fallback: flags loaded from Postgres have no dependency metadata.
-            // Place all flags in a single stage so they still get evaluated.
-            evaluation_metadata.dependency_stages =
-                vec![wrapper.flags.iter().map(|f| f.id).collect()];
+            // Every valid cache entry and PG fallback must populate dependency_stages.
+            // Empty stages with non-empty flags means something went wrong upstream.
+            tracing::error!(
+                "evaluation_metadata.dependency_stages is empty but {} flags present for team {}",
+                wrapper.flags.len(),
+                team_id
+            );
+            return Err(FlagError::DataParsingErrorWithContext(format!(
+                "evaluation_metadata.dependency_stages is empty but {} flags present for team {team_id}",
+                wrapper.flags.len()
+            )));
         }
 
         Ok((wrapper.flags, evaluation_metadata))
@@ -973,8 +980,8 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_hypercache_value_safety_net_populates_single_stage() {
-        // evaluation_metadata is present but dependency_stages is empty
+    fn test_parse_hypercache_value_empty_stages_with_flags_is_error() {
+        // dependency_stages must not be empty when flags are present
         let data = json!({
             "flags": [
                 {"id": 10, "key": "a", "team_id": 1, "active": true, "deleted": false, "filters": {"groups": []}},
@@ -986,11 +993,11 @@ mod tests {
                 "transitive_deps": {}
             }
         });
-        let (flags, metadata) = FeatureFlagList::parse_hypercache_value(data, 1).unwrap();
-        assert_eq!(flags.len(), 2);
-        assert_eq!(metadata.dependency_stages.len(), 1);
-        assert!(metadata.dependency_stages[0].contains(&10));
-        assert!(metadata.dependency_stages[0].contains(&20));
+        let result = FeatureFlagList::parse_hypercache_value(data, 1);
+        assert!(matches!(
+            result,
+            Err(FlagError::DataParsingErrorWithContext(_))
+        ));
     }
 
     #[test]
