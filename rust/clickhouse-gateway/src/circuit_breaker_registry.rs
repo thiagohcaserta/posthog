@@ -136,7 +136,10 @@ mod tests {
             cooldown_for_workload(&Workload::Online),
             Duration::from_secs(ONLINE_COOLDOWN_SECS)
         );
-        assert!(OFFLINE_COOLDOWN_SECS > ONLINE_COOLDOWN_SECS);
+        // Verify offline cooldown is strictly longer than online
+        assert!(
+            cooldown_for_workload(&Workload::Offline) > cooldown_for_workload(&Workload::Online)
+        );
     }
 
     #[test]
