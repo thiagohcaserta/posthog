@@ -162,12 +162,8 @@ fn test_cache_skipped_when_no_ttl() {
 #[test]
 fn test_cache_skipped_when_ttl_zero() {
     // A TTL of 0 should also skip caching (no point storing with immediate expiry)
-    let ttl: Option<u64> = Some(0);
-    assert_eq!(
-        ttl.unwrap(),
-        0,
-        "TTL of 0 means cache should not be consulted"
-    );
+    let ttl: u64 = 0;
+    assert_eq!(ttl, 0, "TTL of 0 means cache should not be consulted");
 }
 
 // ---------------------------------------------------------------------------
