@@ -114,8 +114,13 @@ class TestGetJsContent(SimpleTestCase):
             pointers={"1": "1.358.0", "1.358": "1.358.0"},
         )
         cache.set(REDIS_POINTER_MAP_KEY, json.dumps(manifest))
+        self._disk_patcher = patch(
+            "posthog.models.snippet_versioning._get_disk_js_content", return_value="mock-disk-js-content"
+        )
+        self._disk_patcher.start()
 
     def tearDown(self):
+        self._disk_patcher.stop()
         cache.delete(REDIS_POINTER_MAP_KEY)
         _reset_caches()
 

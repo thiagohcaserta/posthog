@@ -267,7 +267,8 @@ class TestRemoteConfigSdkVersion(_RemoteConfigBase):
         assert "sdkVersion" not in config
 
     @override_settings(POSTHOG_JS_S3_BUCKET="")
-    def test_resolved_version_is_none_when_versioning_disabled(self):
+    @patch("posthog.models.remote_config.get_disk_js_hash", return_value="mocked_hash")
+    def test_resolved_version_is_none_when_versioning_disabled(self, _mock_hash):
         self.sync_remote_config()
         meta = RemoteConfig.compute_array_js_metadata(self.team.api_token)
         assert meta.resolved_version is None
@@ -589,8 +590,9 @@ class TestRemoteConfigCaching(_RemoteConfigBase):
             data = RemoteConfig.get_config_js_via_token(self.team.api_token)
             self._assert_matches_config_js(data)
 
+    @patch("posthog.models.remote_config.get_disk_js_hash", return_value="mocked_hash")
     @patch("posthog.models.remote_config.get_js_content", return_value="[MOCKED_ARRAY_JS_CONTENT]")
-    def test_gets_array_js_via_redis_cache(self, mock_get_array_js_content):
+    def test_gets_array_js_via_redis_cache(self, mock_get_array_js_content, _mock_hash):
         with self.assertNumQueries(CONFIG_REFRESH_QUERY_COUNT):
             meta = RemoteConfig.compute_array_js_metadata(self.team.api_token)
             content = RemoteConfig.build_array_js_content(self.team.api_token, meta.config, meta.resolved_version)

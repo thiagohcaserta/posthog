@@ -11,6 +11,10 @@ class TestRemoteConfig(APIBaseTest, QueryMatchingTest):
     def setUp(self):
         self.client.logout()
 
+        # Mock get_disk_js_hash to avoid reading frontend/dist/array.js (absent in CI)
+        self._disk_hash_patcher = patch("posthog.models.remote_config.get_disk_js_hash", return_value="mocked_hash")
+        self._disk_hash_patcher.start()
+
         self.team.recording_domains = ["https://*.example.com"]
         self.team.session_recording_opt_in = True
         self.team.surveys_opt_in = True
@@ -28,6 +32,10 @@ class TestRemoteConfig(APIBaseTest, QueryMatchingTest):
 
         # Clear the HyperCache (both Redis and S3) to properly test cache miss behavior
         RemoteConfig.get_hypercache().clear_cache(self.team.api_token)
+
+    def tearDown(self):
+        self._disk_hash_patcher.stop()
+        super().tearDown()
 
     def test_missing_tokens(self):
         with self.assertNumQueries(FuzzyInt(1, 3)):
