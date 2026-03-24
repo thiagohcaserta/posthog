@@ -179,9 +179,11 @@ def get_gateway_client() -> GatewayClient:
     if _gateway_client is not None:
         return _gateway_client
     with _gateway_client_lock:
-        # Double-check after acquiring lock
-        if _gateway_client is not None:
-            return _gateway_client
+        # Double-check after acquiring lock — re-read the global so mypy
+        # doesn't carry the narrowed-to-None type from above.
+        client = _gateway_client
+        if client is not None:
+            return client
         token = settings.CLICKHOUSE_GATEWAY_SERVICE_TOKEN
         if not token:
             raise ValueError("CLICKHOUSE_GATEWAY_SERVICE_TOKEN must be set when CLICKHOUSE_GATEWAY_ENABLED is true")
