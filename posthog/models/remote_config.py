@@ -465,9 +465,10 @@ class RemoteConfig(UUIDTModel):
 
         # ETag derived from inputs (resolved version + config hash) rather than
         # hashing the full ~200KB response body.
-        resolved = resolve_version(requested) or get_disk_js_hash()
+        resolved = resolve_version(requested)
+        etag_version = resolved or get_disk_js_hash()
         config_hash = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()[:16]
-        etag = f'"{resolved}:{config_hash}"'
+        etag = f'"{etag_version}:{config_hash}"'
 
         return ArrayJSMetadata(etag=etag, requested_version=requested, resolved_version=resolved, config=config)
 

@@ -265,6 +265,12 @@ class TestRemoteConfigSdkVersion(_RemoteConfigBase):
         config = RemoteConfig.get_config_via_token(self.team.api_token)
         assert "sdkVersion" not in config
 
+    @override_settings(POSTHOG_JS_S3_BUCKET="")
+    def test_resolved_version_is_none_when_versioning_disabled(self):
+        self.sync_remote_config()
+        meta = RemoteConfig.compute_array_js_metadata(self.team.api_token)
+        assert meta.resolved_version is None
+
     @override_settings(POSTHOG_JS_S3_BUCKET="test-bucket")
     def test_sdk_version_present_when_versioning_enabled(self):
         import json
