@@ -1016,6 +1016,28 @@ mod tests {
     }
 
     #[test]
+    fn test_single_stage_places_all_flag_ids_in_one_stage() {
+        let flags: Vec<FeatureFlag> = serde_json::from_value(json!([
+            {"id": 10, "key": "a", "team_id": 1, "active": true, "deleted": false, "filters": {"groups": []}},
+            {"id": 20, "key": "b", "team_id": 1, "active": true, "deleted": false, "filters": {"groups": []}}
+        ]))
+        .unwrap();
+
+        let meta = EvaluationMetadata::single_stage(&flags);
+        assert_eq!(meta.dependency_stages, vec![vec![10, 20]]);
+        assert!(meta.flags_with_missing_deps.is_empty());
+        assert!(meta.transitive_deps.is_empty());
+    }
+
+    #[test]
+    fn test_single_stage_empty_flags() {
+        let meta = EvaluationMetadata::single_stage(&[]);
+        assert_eq!(meta.dependency_stages, vec![Vec::<i32>::new()]);
+        assert!(meta.flags_with_missing_deps.is_empty());
+        assert!(meta.transitive_deps.is_empty());
+    }
+
+    #[test]
     fn test_parse_hypercache_value_random_string_is_not_sentinel() {
         // A random string that's not the sentinel should fail parsing
         let data = json!("some_random_string");
