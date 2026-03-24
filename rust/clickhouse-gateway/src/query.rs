@@ -109,8 +109,7 @@ pub async fn handle_query(
     }
 
     // Build log_comment with gateway tracing fields (request ID + version)
-    let log_comment =
-        crate::tagging::build_log_comment(&req.query_tags, &gateway_request_id);
+    let log_comment = crate::tagging::build_log_comment(&req.query_tags, &gateway_request_id);
 
     // Route to the correct cluster host
     let host = state.router.route(&workload);
