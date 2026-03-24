@@ -10,6 +10,7 @@ from posthog.models.snippet_versioning import (
     S3_MANIFEST_KEY,
     S3_VERSIONS_KEY,
     ManifestSyncError,
+    VersionEntry,
     VersionManifest,
     array_js_path,
     changed_pointers,
@@ -64,7 +65,7 @@ class Command(BaseCommand):
         elif action == "sync":
             self._handle_sync()
 
-    def _read_manifest(self) -> list[dict]:
+    def _read_manifest(self) -> list[VersionEntry]:
         try:
             raw = object_storage.read(
                 S3_VERSIONS_KEY,
@@ -75,7 +76,7 @@ class Command(BaseCommand):
         except Exception:
             return []
 
-    def _write_manifest(self, entries: list[dict]) -> None:
+    def _write_manifest(self, entries: list[VersionEntry]) -> None:
         raw = json.dumps(entries, indent=2)
         object_storage.write(
             S3_VERSIONS_KEY,
