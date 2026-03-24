@@ -404,10 +404,10 @@ class RemoteConfig(UUIDTModel):
         if not resolved:
             return config
 
-        sdk_version["resolved"] = resolved
+        enriched = {**sdk_version, "resolved": resolved}
         if settings.POSTHOG_JS_SCRIPTS_BASE_URL:
-            sdk_version["scriptBaseUrl"] = f"{settings.POSTHOG_JS_SCRIPTS_BASE_URL.rstrip('/')}/{resolved}"
-        return config
+            enriched["scriptBaseUrl"] = f"{settings.POSTHOG_JS_SCRIPTS_BASE_URL.rstrip('/')}/{resolved}"
+        return {**config, "sdkVersion": enriched}
 
     @classmethod
     @tracer.start_as_current_span("RemoteConfig.get_config_via_token")
