@@ -131,10 +131,7 @@ def get_gateway_client() -> GatewayClient:
     if _gateway_client is None:
         token = settings.CLICKHOUSE_GATEWAY_SERVICE_TOKEN
         if not token:
-            raise ValueError(
-                "CLICKHOUSE_GATEWAY_SERVICE_TOKEN must be set when "
-                "CLICKHOUSE_GATEWAY_ENABLED is true"
-            )
+            raise ValueError("CLICKHOUSE_GATEWAY_SERVICE_TOKEN must be set when CLICKHOUSE_GATEWAY_ENABLED is true")
         _gateway_client = GatewayClient(
             gateway_url=settings.CLICKHOUSE_GATEWAY_URL,
             service_token=token,
