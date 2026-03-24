@@ -101,6 +101,14 @@ class TestGatewayClientExecute:
 
         assert result == 42
 
+    def test_returns_zero_for_zero_row_insert(self, mock_session: MagicMock):
+        mock_session.post.return_value = _ok_response({"data": [], "written_rows": 0})
+
+        client = _make_client(mock_session)
+        result = client.execute("INSERT INTO events SELECT ... WHERE 1=0")
+
+        assert result == 0
+
     def test_raises_on_http_error(self, mock_session: MagicMock):
         response = MagicMock()
         response.ok = False

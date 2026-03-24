@@ -18,6 +18,7 @@ fn make_config(explain_enabled: bool) -> Config {
         endpoints_max_concurrent: 30,
         endpoints_max_execution_time: 120,
         service_token: String::new(),
+        auth_disabled: true,
         redis_url: None,
         explain_enabled,
         metrics_port: 9090,

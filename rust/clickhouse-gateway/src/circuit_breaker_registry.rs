@@ -86,27 +86,7 @@ mod tests {
     use super::*;
 
     fn test_config() -> Config {
-        Config {
-            host: "0.0.0.0".to_string(),
-            port: 3100,
-            clickhouse_online_hosts: "http://localhost:8123".to_string(),
-            clickhouse_offline_hosts: "http://localhost:8123".to_string(),
-            clickhouse_logs_hosts: "http://localhost:8123".to_string(),
-            clickhouse_endpoints_hosts: "http://localhost:8123".to_string(),
-            online_max_concurrent: 50,
-            online_max_execution_time: 30,
-            offline_max_concurrent: 10,
-            offline_max_execution_time: 600,
-            logs_max_concurrent: 20,
-            logs_max_execution_time: 60,
-            endpoints_max_concurrent: 30,
-            endpoints_max_execution_time: 120,
-            service_token: String::new(),
-            redis_url: None,
-            explain_enabled: true,
-            metrics_port: 9090,
-            log_level: "info".to_string(),
-        }
+        crate::config::test_config()
     }
 
     #[test]

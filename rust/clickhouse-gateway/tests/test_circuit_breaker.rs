@@ -32,6 +32,7 @@ fn make_gateway_config() -> Config {
         endpoints_max_concurrent: 30,
         endpoints_max_execution_time: 120,
         service_token: String::new(),
+        auth_disabled: true,
         redis_url: None,
         explain_enabled: true,
         metrics_port: 9090,

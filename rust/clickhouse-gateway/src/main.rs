@@ -38,6 +38,10 @@ async fn main() {
 
     tracing_subscriber::registry().with(log_layer).init();
 
+    // Validate auth configuration — panics with a clear message if
+    // GATEWAY_SERVICE_TOKEN is empty and auth is not explicitly disabled.
+    config.validate_auth();
+
     // Root span with pod hostname for Loki/Grafana filtering
     let pod = std::env::var("HOSTNAME").unwrap_or_else(|_| "unknown".to_string());
     let _root_span = tracing::info_span!("service", pod = %pod).entered();
@@ -53,8 +57,19 @@ async fn main() {
 
     let state = AppState::new(config.clone());
 
-    // Auth middleware — applied only to /query, not health/ready probes
-    let service_token = config.service_token.clone();
+    // Spawn background task to evict idle team counters every 60s,
+    // preventing the HashMap from growing without bound.
+    state
+        .team_limits
+        .spawn_eviction_task(Duration::from_secs(60));
+
+    // Auth middleware — applied only to /query, not health/ready probes.
+    // When auth_disabled is true, pass an empty token so the middleware skips auth.
+    let service_token = if config.auth_disabled {
+        String::new()
+    } else {
+        config.service_token.clone()
+    };
 
     // Main API router
     let app = Router::new()

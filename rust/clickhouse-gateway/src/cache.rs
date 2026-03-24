@@ -1,6 +1,7 @@
 use redis::AsyncCommands;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use tokio::sync::OnceCell;
 use tracing::warn;
 
 /// A cached query result stored in Redis.
@@ -18,8 +19,12 @@ pub struct CachedResult {
 ///
 /// Cache keys follow the pattern: `gw:cache:{team_id}:{sql_hash}` where
 /// `sql_hash` is a SHA-256 digest of the SQL text and serialized params.
+///
+/// Uses a `ConnectionManager` (lazily initialized) to reuse a single
+/// multiplexed connection instead of creating one per operation.
 pub struct QueryCache {
     client: Option<redis::Client>,
+    conn: OnceCell<redis::aio::ConnectionManager>,
     enabled: bool,
 }
 
@@ -28,23 +33,29 @@ impl QueryCache {
     ///
     /// If `redis_url` is `None` or connection setup fails, the cache is
     /// created in disabled mode — all gets return `None`, all sets are no-ops.
+    ///
+    /// The actual connection is established lazily on first use via
+    /// `ConnectionManager`, which handles automatic reconnection.
     pub fn new(redis_url: Option<&str>) -> Self {
         match redis_url {
             Some(url) => match redis::Client::open(url) {
                 Ok(client) => Self {
                     client: Some(client),
+                    conn: OnceCell::new(),
                     enabled: true,
                 },
                 Err(e) => {
                     warn!(error = %e, "failed to create redis client, cache disabled");
                     Self {
                         client: None,
+                        conn: OnceCell::new(),
                         enabled: false,
                     }
                 }
             },
             None => Self {
                 client: None,
+                conn: OnceCell::new(),
                 enabled: false,
             },
         }
@@ -55,7 +66,31 @@ impl QueryCache {
     pub fn disabled() -> Self {
         Self {
             client: None,
+            conn: OnceCell::new(),
             enabled: false,
+        }
+    }
+
+    /// Get or lazily initialize the ConnectionManager.
+    ///
+    /// ConnectionManager multiplexes commands over a single connection and
+    /// automatically reconnects on failure, so we only need one for the
+    /// lifetime of the process.
+    async fn get_conn(&self) -> Option<redis::aio::ConnectionManager> {
+        let client = self.client.as_ref()?;
+        let conn = self
+            .conn
+            .get_or_try_init(|| async {
+                client.get_connection_manager().await.map_err(|e| {
+                    warn!(error = %e, "failed to create redis ConnectionManager");
+                    metrics::counter!("gateway_cache_errors").increment(1);
+                    e
+                })
+            })
+            .await;
+        match conn {
+            Ok(c) => Some(c.clone()),
+            Err(_) => None,
         }
     }
 
@@ -68,17 +103,9 @@ impl QueryCache {
             return None;
         }
 
-        let client = self.client.as_ref()?;
         let key = cache_key(team_id, sql_hash);
 
-        let mut conn = match client.get_multiplexed_async_connection().await {
-            Ok(c) => c,
-            Err(e) => {
-                warn!(error = %e, "redis connection failed on cache get");
-                metrics::counter!("gateway_cache_errors").increment(1);
-                return None;
-            }
-        };
+        let mut conn = self.get_conn().await?;
 
         let raw: Option<String> = match conn.get(&key).await {
             Ok(v) => v,
@@ -110,11 +137,6 @@ impl QueryCache {
             return;
         }
 
-        let client = match self.client.as_ref() {
-            Some(c) => c,
-            None => return,
-        };
-
         let key = cache_key(team_id, sql_hash);
 
         let serialized = match serde_json::to_string(result) {
@@ -126,13 +148,9 @@ impl QueryCache {
             }
         };
 
-        let mut conn = match client.get_multiplexed_async_connection().await {
-            Ok(c) => c,
-            Err(e) => {
-                warn!(error = %e, "redis connection failed on cache set");
-                metrics::counter!("gateway_cache_errors").increment(1);
-                return;
-            }
+        let mut conn = match self.get_conn().await {
+            Some(c) => c,
+            None => return,
         };
 
         let result: Result<(), redis::RedisError> =

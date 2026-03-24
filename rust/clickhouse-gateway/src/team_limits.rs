@@ -139,6 +139,39 @@ impl TeamLimits {
             .unwrap_or(0)
     }
 
+    /// Remove HashMap entries where the counter is zero.
+    ///
+    /// Called periodically by the background eviction task to prevent the
+    /// counters map from growing without bound as new (team_id, ch_user)
+    /// pairs are observed over time.
+    pub fn evict_idle_entries(&self) -> usize {
+        let mut counters = self.counters.write().expect("counters lock poisoned");
+        let before = counters.len();
+        counters.retain(|_key, counter| counter.load(Ordering::Acquire) > 0);
+        let evicted = before - counters.len();
+        if evicted > 0 {
+            tracing::debug!(evicted, remaining = counters.len(), "evicted idle team counters");
+        }
+        evicted
+    }
+
+    /// Spawn a background tokio task that periodically evicts idle counters.
+    ///
+    /// The task runs every `interval` and removes entries where the atomic
+    /// counter is zero — meaning no queries are in-flight for that
+    /// (team_id, ch_user) pair.
+    pub fn spawn_eviction_task(self: &Arc<Self>, interval: std::time::Duration) {
+        let limits = Arc::clone(self);
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(interval);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                tick.tick().await;
+                limits.evict_idle_entries();
+            }
+        });
+    }
+
     /// Get or lazily create the atomic counter for a (team_id, ch_user) pair.
     ///
     /// Fast path: read lock only (existing teams). Slow path: write lock to
@@ -194,27 +227,7 @@ mod tests {
     use super::*;
 
     fn test_config() -> Config {
-        Config {
-            host: "0.0.0.0".to_string(),
-            port: 3100,
-            clickhouse_online_hosts: "http://localhost:8123".to_string(),
-            clickhouse_offline_hosts: "http://localhost:8123".to_string(),
-            clickhouse_logs_hosts: "http://localhost:8123".to_string(),
-            clickhouse_endpoints_hosts: "http://localhost:8123".to_string(),
-            online_max_concurrent: 50,
-            online_max_execution_time: 30,
-            offline_max_concurrent: 10,
-            offline_max_execution_time: 600,
-            logs_max_concurrent: 20,
-            logs_max_execution_time: 60,
-            endpoints_max_concurrent: 30,
-            endpoints_max_execution_time: 120,
-            service_token: String::new(),
-            redis_url: None,
-            explain_enabled: true,
-            metrics_port: 9090,
-            log_level: "info".to_string(),
-        }
+        crate::config::test_config()
     }
 
     #[test]
@@ -329,5 +342,32 @@ mod tests {
     fn test_current_count_unseen_team() {
         let tl = TeamLimits::new(&test_config());
         assert_eq!(tl.current_count(999, "API"), 0);
+    }
+
+    #[test]
+    fn test_evict_idle_entries() {
+        let mut limits = HashMap::new();
+        limits.insert("API".to_string(), 5);
+        let tl = TeamLimits::with_limits(limits);
+
+        // Acquire and release for team 1 — counter goes to 0.
+        {
+            let _p = tl.try_acquire(1, "API").expect("should succeed");
+        }
+        // Team 1 counter is 0 but entry still exists.
+        assert_eq!(tl.current_count(1, "API"), 0);
+
+        // Acquire for team 2 — still active.
+        let _p2 = tl.try_acquire(2, "API").expect("should succeed");
+        assert_eq!(tl.current_count(2, "API"), 1);
+
+        // Evict should remove team 1's entry but keep team 2's.
+        let evicted = tl.evict_idle_entries();
+        assert_eq!(evicted, 1);
+        assert_eq!(tl.current_count(2, "API"), 1);
+
+        // Team 1 can still be re-acquired (new entry will be created).
+        let _p3 = tl.try_acquire(1, "API").expect("should succeed after eviction");
+        assert_eq!(tl.current_count(1, "API"), 1);
     }
 }

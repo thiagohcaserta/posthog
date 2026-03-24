@@ -72,10 +72,11 @@ class GatewayClient:
         _check_response(resp)
         data = resp.json()
 
-        # Mirror ProxyClient behavior: INSERT queries return written_rows count
-        written_rows = data.get("written_rows", 0)
-        if written_rows > 0:
-            return written_rows
+        # Mirror ProxyClient behavior: INSERT queries return written_rows count.
+        # Check for key existence, not value > 0 — a zero-row INSERT (e.g.
+        # INSERT ... WHERE 1=0) should still return 0, not [].
+        if "written_rows" in data:
+            return data["written_rows"]
 
         if with_column_types:
             return data.get("data", []), data.get("column_types", [])
