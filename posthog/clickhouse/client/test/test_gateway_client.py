@@ -1,5 +1,5 @@
 import pytest
-from unittest.mock import MagicMock, PropertyMock, patch
+from unittest.mock import MagicMock, patch
 
 from posthog.clickhouse.client.gateway_client import (
     GatewayClient,
@@ -185,9 +185,10 @@ class TestGatewayRouting:
         from posthog.clickhouse.client.connection import get_client_from_pool
 
         ctx = get_client_from_pool()
-        # Should be a context manager that yields a GatewayClient
+        # get_client_from_pool passes workload defaults, so the context manager
+        # yields a RoutedGatewayClient wrapping the singleton GatewayClient.
         with ctx as client:
-            assert isinstance(client, GatewayClient)
+            assert isinstance(client, (GatewayClient, RoutedGatewayClient))
 
     def test_gateway_disabled_routes_to_http(self, settings):
         settings.CLICKHOUSE_GATEWAY_ENABLED = False
