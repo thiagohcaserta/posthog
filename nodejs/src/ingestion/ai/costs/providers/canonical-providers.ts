@@ -1,5 +1,5 @@
 // Auto-generated from OpenRouter API - Do not edit manually
-// Generated at: 2026-03-23 20:09:13 UTC
+// Generated at: 2026-03-24 20:08:09 UTC
 
 export type CanonicalProvider =
     | 'default'
@@ -10,7 +10,6 @@ export type CanonicalProvider =
     | 'alibaba'
     | 'alibaba-opensource'
     | 'amazon-bedrock'
-    | 'ambient-fp8'
     | 'anthropic'
     | 'arcee-ai-bf16'
     | 'arcee-ai-modal'
@@ -54,9 +53,6 @@ export type CanonicalProvider =
     | 'google-vertex-us'
     | 'google-vertex-us-east5'
     | 'groq'
-    | 'hyperbolic'
-    | 'hyperbolic-bf16'
-    | 'hyperbolic-fp8'
     | 'inception'
     | 'inceptron-fp8'
     | 'inceptron-int4'
